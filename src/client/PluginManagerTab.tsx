@@ -83,7 +83,7 @@ function BundleCard(props: {
         >
           <span className={css.name} title={bundle.name}>{bundle.name}</span>
           {bundle.version !== null && <span className={css.version}>{bundle.version}</span>}
-          <Pill className={css.originPill}>{t(bundle.origin === 'inbox' ? 'inbox' : 'user')}</Pill>
+          {bundle.origin === 'inbox' && <Pill className={css.originPill}>{t('inbox')}</Pill>}
           {disabled && <Pill className={css.disabledPill}>{fill(t('disabledRows'), { n: bundle.disabledCount })}</Pill>}
           {dot !== null && <StateDot state={dot} className={css.dot} />}
           <IconChevronDownOutline14 size={12} className={css.chevron} aria-hidden="true" />

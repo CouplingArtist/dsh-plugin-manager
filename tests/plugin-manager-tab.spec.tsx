@@ -82,8 +82,8 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
   it('渲染 profile 切换、卡片徽标、只读提示、无 id 行提示、layerless 与机器级提示', async () => {
     render(<PluginManagerTab api={makeFakeApi()} t={t} />)
     expect(await screen.findByText('@deepseek-ai/dsh-base')).toBeTruthy()
-    expect(screen.getByText('内置插件')).toBeTruthy()
-    expect(screen.getAllByText('用户安装插件').length).toBe(3)
+    expect(screen.getByText('内置')).toBeTruthy()
+    expect(screen.queryByText('用户安装插件')).toBeNull()
     expect(screen.getByText('只读')).toBeTruthy()
     expect(screen.getByText('含无 id 行, 无法开关, 请卸载')).toBeTruthy()
     expect(screen.getByText(/plain-lib/)).toBeTruthy()
