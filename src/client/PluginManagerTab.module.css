@@ -15,15 +15,13 @@
 }
 
 .catalogHeading h3,
-.installHeadingRow h3,
 .status,
 .failure p,
 .rescue p {
   margin: 0;
 }
 
-.catalogHeading h3,
-.installHeadingRow h3 {
+.catalogHeading h3 {
   font-size: 13px;
   line-height: 20px;
   font-weight: 600;
@@ -97,31 +95,33 @@
 .installForm {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 10px;
   padding: 12px 14px;
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.installHeadingRow {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.installHeadingRow h3 {
+.installForm > h3 {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
   color: var(--dsw-alias-label-primary);
 }
 
-.installTarget {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
+/* 标题下方两行: profile 选择与安装方式选择, 左标签右 Pill。 */
+.fieldRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.sourceSwitch {
-  display: flex;
-  gap: 8px;
+.fieldLabel {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
 }
 
 .installRow {

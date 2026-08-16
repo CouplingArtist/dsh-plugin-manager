@@ -84,6 +84,7 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     expect(await screen.findByText('@deepseek-ai/dsh-base')).toBeTruthy()
     expect(screen.getByText('安装插件')).toBeTruthy()
     expect(screen.getByText('安装到 profile:')).toBeTruthy()
+    expect(screen.getByText('安装方式:')).toBeTruthy()
     expect(screen.getByText('插件管理')).toBeTruthy()
     expect(screen.getByText('内置')).toBeTruthy()
     expect(screen.queryByText('用户安装插件')).toBeNull()

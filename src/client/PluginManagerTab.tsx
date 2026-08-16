@@ -296,14 +296,15 @@ export function PluginManagerTab({ api, t }: PluginManagerTabProps): ReactElemen
       )}
 
       <div className={css.installForm} data-testid="install-form">
-        <div className={css.installHeadingRow}>
-          <h3>{t('installHeading')}</h3>
-          <span className={css.installTarget}>{t('installTarget')}</span>
+        <h3>{t('installHeading')}</h3>
+        <div className={css.fieldRow}>
+          <span className={css.fieldLabel}>{t('installTarget')}</span>
           {profiles.map(name => (
             <Pill key={name} active={name === profile} onClick={() => selectProfile(name)}>{name}</Pill>
           ))}
         </div>
-        <div className={css.sourceSwitch}>
+        <div className={css.fieldRow}>
+          <span className={css.fieldLabel}>{t('sourceLabel')}</span>
           <Pill active={sourceKind === 'registry'} onClick={() => setSourceKind('registry')}>{t('sourceRegistry')}</Pill>
           <Pill active={sourceKind === 'file'} onClick={() => setSourceKind('file')}>{t('sourceFile')}</Pill>
         </div>
