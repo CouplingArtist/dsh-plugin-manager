@@ -289,17 +289,20 @@ export function PluginManagerTab({ api, t }: PluginManagerTabProps): ReactElemen
       {meta?.restartPending === true && (
         <div className={css.banner} data-testid="restart-banner" role="status">
           <div className={css.bannerTitle}>{t('restartBanner')}</div>
-          <ol className={css.bannerSteps}>
-            <li className={css.bannerStep}>
-              <span>{t('restartStepStop')}</span>
-              {meta.canStop && <Button size="sm" variant="outline" onClick={() => void stopDsh()}>{t('stopDsh')}</Button>}
-            </li>
-            <li className={css.bannerStep}>
-              <span>{t('restartStepRun')}</span>
-              <code className={css.commands}>{meta.launch.restartCommands.join('  |  ')}</code>
-              <Button size="sm" onClick={() => void copyCommands()}>{copied ? t('copied') : t('copyCommands')}</Button>
-            </li>
-          </ol>
+          <div className={css.bannerStep}>
+            <span>{t('restartStepStop')}</span>
+            {meta.canStop && <Button size="sm" variant="outline" onClick={() => void stopDsh()}>{t('stopDsh')}</Button>}
+          </div>
+          <div className={css.bannerStep}>
+            <span>{t('restartStepRun')}</span>
+          </div>
+          <div className={css.commandBlock}>
+            <pre className={css.commandLines} data-testid="restart-commands"><code>{meta.launch.restartCommands.join('\n')}</code></pre>
+            <Button size="sm" onClick={() => void copyCommands()}>{copied ? t('copied') : t('copyCommands')}</Button>
+          </div>
+          <div className={css.bannerStep}>
+            <span>{t('restartStepRefresh')}</span>
+          </div>
         </div>
       )}
 

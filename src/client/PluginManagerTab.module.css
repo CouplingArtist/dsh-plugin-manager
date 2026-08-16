@@ -57,14 +57,6 @@
   font-weight: 600;
 }
 
-.bannerSteps {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding-left: 22px;
-}
-
 .bannerStep {
   display: flex;
   align-items: center;
@@ -72,17 +64,24 @@
   flex-wrap: wrap;
 }
 
-.bannerStep::marker {
-  color: var(--dsw-alias-label-tertiary);
+/* 命令块: 单个代码块, 内部多行, 与复制按钮并排。 */
+.commandBlock {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.commands {
+.commandLines {
+  margin: 0;
   border-radius: 6px;
-  padding: 2px 8px;
+  padding: 6px 10px;
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary);
   font-family: var(--ds-font-family-code);
   font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
 }
 
 .profileRow {
