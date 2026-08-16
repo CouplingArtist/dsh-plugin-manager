@@ -68,12 +68,35 @@ describe('Zip 导入解压 (seam 1)', () => {
 
   it('超过条目数上限抛出', async () => {
     const entries: Record<string, Uint8Array> = {}
-    for (let i = 0; i < 501; i++) entries[`f${i}.txt`] = strToU8('x')
+    for (let i = 0; i < 2001; i++) entries[`f${i}.txt`] = strToU8('x')
     await expect(extractZipEntries(entries, join(dir, 'out'))).rejects.toThrow(ZipImportError)
   })
 
+  it('跳过 node_modules、.git 与 .pnpm-store 开发目录条目, 保留 lib 产物', async () => {
+    const entries: Record<string, Uint8Array> = {
+      'my-plugin/package.json': strToU8('{"name":"my-plugin"}'),
+      'my-plugin/lib/index.js': strToU8('export default 1'),
+      'my-plugin/.git/config': strToU8('x'),
+      'my-plugin/.pnpm-store/v3/files/ab/abcdef': strToU8('x'),
+    }
+    // 1000 个 node_modules 条目 (真实场景: 整个文件夹打包, .pnpm 动辄数千)。
+    for (let i = 0; i < 1000; i++) entries[`my-plugin/node_modules/.pnpm/f${i}.js`] = strToU8('x')
+    const out = join(dir, 'out')
+    await extractZipEntries(entries, out)
+    expect(await readFile(join(out, 'my-plugin', 'package.json'), 'utf8')).toBe('{"name":"my-plugin"}')
+    expect(await readFile(join(out, 'my-plugin', 'lib', 'index.js'), 'utf8')).toBe('export default 1')
+    await expect(readFile(join(out, 'my-plugin', 'node_modules'), 'utf8')).rejects.toThrow()
+    await expect(readFile(join(out, 'my-plugin', '.git'), 'utf8')).rejects.toThrow()
+    await expect(readFile(join(out, 'my-plugin', '.pnpm-store'), 'utf8')).rejects.toThrow()
+  })
+
+  it('仅含开发目录时提示重新打包', async () => {
+    await expect(extractZipEntries({ 'x/node_modules/a.js': strToU8('x') }, join(dir, 'out')))
+      .rejects.toThrow(/没有可安装的文件/)
+  })
+
   it('超过总字节数上限抛出', async () => {
-    const big = strToU8('x'.repeat(64 * 1024 * 1024))
+    const big = strToU8('x'.repeat(128 * 1024 * 1024))
     await expect(extractZipEntries({ 'a.txt': big, 'b.txt': strToU8('x') }, join(dir, 'out'))).rejects.toThrow(ZipImportError)
   })
 
