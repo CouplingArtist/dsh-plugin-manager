@@ -83,7 +83,7 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     render(<PluginManagerTab api={makeFakeApi()} t={t} />)
     expect(await screen.findByText('@deepseek-ai/dsh-base')).toBeTruthy()
     expect(screen.getByText('安装插件')).toBeTruthy()
-    expect(screen.getByText('安装到 profile: web')).toBeTruthy()
+    expect(screen.getByText('安装到 profile:')).toBeTruthy()
     expect(screen.getByText('插件管理')).toBeTruthy()
     expect(screen.getByText('内置')).toBeTruthy()
     expect(screen.queryByText('用户安装插件')).toBeNull()
@@ -91,7 +91,8 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     expect(screen.getByText('含无 id 行, 无法开关, 请卸载')).toBeTruthy()
     expect(screen.getByText(/plain-lib/)).toBeTruthy()
     expect(screen.getByText(/机器级补丁层含 1 条禁用行/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'headless' })).toBeTruthy()
+    // 安装表单与插件管理区各有一个 profile 切换器, 共享同一选中项。
+    expect(screen.getAllByRole('button', { name: 'headless' }).length).toBe(2)
   })
 
   it('内置插件无操作按钮; 用户插件有禁用与卸载; 管理器自身的禁用按钮禁用不可点', async () => {
