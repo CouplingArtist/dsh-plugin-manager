@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { InstallInput, MetaPayload, PluginManagerApi, StatePayload } from '../src/client/api'
-import { PluginManagerTab } from '../src/client/PluginManagerTab'
+import { PluginManagerTab, type ManagerT } from '../src/client/PluginManagerTab'
+import { zh } from '../src/client/locales'
+
+const t: ManagerT = key => zh[key] ?? key
 
 /** 可控的 fake API: 记录调用, 返回夹具数据。 */
 interface FakeApi extends PluginManagerApi {
@@ -29,12 +32,12 @@ function makeFakeApi(overrides: Partial<PluginManagerApi> = {}): FakeApi {
       {
         name: '@deepseek-ai/dsh-base', origin: 'inbox', version: '0.1.0', self: false,
         toggleable: true, disabledCount: 0,
-        runtimeRows: [{ id: 'base-row', path: 'include:root/base-row', name: '@deepseek-ai/dsh-base', enabled: true, phase: 'active' }],
+        runtimeRows: [{ id: 'base-row', path: 'include:base-row', name: '@deepseek-ai/dsh-base', enabled: true, phase: 'active' }],
       },
       {
         name: 'dsh-global-prompt', origin: 'user', version: '0.1.0', self: false,
         toggleable: true, disabledCount: 0,
-        runtimeRows: [{ id: 'global-prompt', path: 'include:root/global-prompt', name: 'dsh-global-prompt', enabled: true, phase: 'active' }],
+        runtimeRows: [{ id: 'global-prompt', path: 'include:global-prompt', name: 'dsh-global-prompt', enabled: true, phase: 'active' }],
       },
       {
         name: 'dsh-plugin-manager', origin: 'user', version: '0.1.0', self: true,
@@ -50,7 +53,7 @@ function makeFakeApi(overrides: Partial<PluginManagerApi> = {}): FakeApi {
   }
   const api: PluginManagerApi = {
     async meta() { return meta },
-    async profiles() { return ['web'] },
+    async profiles() { return ['web', 'headless'] },
     async state() { return state },
     async install(input: InstallInput) {
       installCalls.push(input)
@@ -76,8 +79,8 @@ afterEach(() => {
 })
 
 describe('插件管理标签页 (seam 3 客户端)', () => {
-  it('渲染 profile 选择器与卡片: 内置/用户徽标、只读提示、无 id 行提示、layerless 与机器级提示', async () => {
-    render(<PluginManagerTab api={makeFakeApi()} />)
+  it('渲染 profile 切换、卡片徽标、只读提示、无 id 行提示、layerless 与机器级提示', async () => {
+    render(<PluginManagerTab api={makeFakeApi()} t={t} />)
     expect(await screen.findByText('@deepseek-ai/dsh-base')).toBeTruthy()
     expect(screen.getByText('内置插件')).toBeTruthy()
     expect(screen.getAllByText('用户安装插件').length).toBe(3)
@@ -85,66 +88,56 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     expect(screen.getByText('含无 id 行, 无法开关, 请卸载')).toBeTruthy()
     expect(screen.getByText(/plain-lib/)).toBeTruthy()
     expect(screen.getByText(/机器级补丁层含 1 条禁用行/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'headless' })).toBeTruthy()
   })
 
   it('内置插件无操作按钮; 用户插件有禁用与卸载', async () => {
-    render(<PluginManagerTab api={makeFakeApi()} />)
+    render(<PluginManagerTab api={makeFakeApi()} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
     const inboxCard = screen.getByTestId('bundle-@deepseek-ai/dsh-base')
-    expect(inboxCard.querySelectorAll('button').length).toBe(1) // 只有展开按钮
+    expect(within(inboxCard).queryByText('禁用')).toBeNull()
+    expect(within(inboxCard).queryByText('卸载')).toBeNull()
     const userCard = screen.getByTestId('bundle-dsh-global-prompt')
-    expect(userCard.textContent).toContain('禁用')
-    expect(userCard.textContent).toContain('卸载')
+    expect(within(userCard).getByText('禁用')).toBeTruthy()
+    expect(within(userCard).getByText('卸载')).toBeTruthy()
   })
 
-  it('禁用与启用调用 toggle 并刷新', async () => {
+  it('禁用调用 toggle 并显示即时生效提示', async () => {
     const api = makeFakeApi()
-    render(<PluginManagerTab api={api} />)
+    render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
-    const userCard = screen.getByTestId('bundle-dsh-global-prompt')
-    const disableButton = [...userCard.querySelectorAll('button')].find(button => button.textContent === '禁用')!
-    fireEvent.click(disableButton)
+    fireEvent.click(within(screen.getByTestId('bundle-dsh-global-prompt')).getByText('禁用'))
     expect(api.toggleCalls).toEqual([['web', 'dsh-global-prompt', false]])
+    expect(await screen.findByText('dsh-global-prompt 已禁用 (即时生效)')).toBeTruthy()
   })
 
-  it('管理器自身没有禁用按钮, 卸载需要双重确认才调用', async () => {
+  it('安装流程: 空输入禁用按钮; 点击安装弹出风险确认; 勾选后确认才调用 api', async () => {
     const api = makeFakeApi()
-    render(<PluginManagerTab api={api} />)
+    render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
-    const selfCard = screen.getByTestId('bundle-dsh-plugin-manager')
-    expect(selfCard.textContent).not.toContain('禁用')
-    const uninstallButton = [...selfCard.querySelectorAll('button')].find(button => button.textContent === '卸载')!
-    fireEvent.click(uninstallButton)
-    expect(api.uninstallCalls).toEqual([])
-    fireEvent.click(screen.getByText('确认卸载管理器?'))
-    expect(api.uninstallCalls).toEqual([])
-    fireEvent.click(screen.getByText('再次确认卸载管理器?'))
-    expect(api.uninstallCalls).toEqual([['web', 'dsh-plugin-manager']])
-  })
-
-  it('安装表单: 风险确认未勾选时禁用; 勾选后提交 registry 安装', async () => {
-    const api = makeFakeApi()
-    render(<PluginManagerTab api={api} />)
-    await screen.findByText('@deepseek-ai/dsh-base')
-    const input = screen.getByPlaceholderText(/dsh-global-prompt/)
-    fireEvent.change(input, { target: { value: 'new-plugin@^1.0.0' } })
     const submit = screen.getByRole('button', { name: '安装' })
     expect((submit as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByLabelText(/我了解该插件代码将随 dsh 进程执行/))
-    fireEvent.click(submit)
-    expect(await screen.findByText(/已安装 new-plugin/)).toBeTruthy()
+    fireEvent.change(screen.getByPlaceholderText(/dsh-global-prompt/), { target: { value: 'new-plugin@^1.0.0' } })
+    fireEvent.click(screen.getByRole('button', { name: '安装' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(/插件代码将随 dsh 进程执行/)).toBeTruthy()
+    expect(api.installCalls).toEqual([])
+    fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }))
     expect(api.installCalls).toEqual([{ profile: 'web', kind: 'registry', value: 'new-plugin@^1.0.0' }])
+    expect(await screen.findByText(/已安装 new-plugin/)).toBeTruthy()
   })
 
   it('本地目录来源提交 file 安装', async () => {
     const api = makeFakeApi()
-    render(<PluginManagerTab api={api} />)
+    render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
     fireEvent.click(screen.getByRole('button', { name: '本地目录' }))
     fireEvent.change(screen.getByPlaceholderText('本地目录绝对路径'), { target: { value: 'E:\\plugins\\my-plugin' } })
-    fireEvent.click(screen.getByLabelText(/我了解该插件代码将随 dsh 进程执行/))
     fireEvent.click(screen.getByRole('button', { name: '安装' }))
-    expect(await screen.findByText(/已安装 new-plugin/)).toBeTruthy()
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }))
     expect(api.installCalls).toEqual([{ profile: 'web', kind: 'file', value: 'E:\\plugins\\my-plugin' }])
   })
 
@@ -157,17 +150,44 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
         }
       },
     })
-    render(<PluginManagerTab api={api} />)
+    render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
     fireEvent.change(screen.getByPlaceholderText(/dsh-global-prompt/), { target: { value: 'dsh-global-prompt@^0.2.0' } })
-    fireEvent.click(screen.getByLabelText(/我了解该插件代码将随 dsh 进程执行/))
     fireEvent.click(screen.getByRole('button', { name: '安装' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }))
     expect(await screen.findByText(/已更新 dsh-global-prompt: \^0.1.0 → \^0.2.0/)).toBeTruthy()
     expect(screen.getByText(/1 条旧禁用行保留, 重启后失效/)).toBeTruthy()
     expect(screen.getByText(/已清理 1 条失效禁用行/)).toBeTruthy()
   })
 
-  it('restartPending 时显示待重启提示条, 停止按钮调用 stop', async () => {
+  it('卸载普通插件: 弹窗确认后才调用; 卸载自己: 两段确认', async () => {
+    const api = makeFakeApi()
+    render(<PluginManagerTab api={api} t={t} />)
+    await screen.findByText('@deepseek-ai/dsh-base')
+    fireEvent.click(within(screen.getByTestId('bundle-dsh-global-prompt')).getByText('卸载'))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('卸载 dsh-global-prompt')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '确认卸载' }))
+    expect(api.uninstallCalls).toEqual([['web', 'dsh-global-prompt']])
+
+    fireEvent.click(within(screen.getByTestId('bundle-dsh-plugin-manager')).getByText('卸载'))
+    const selfDialog = screen.getByRole('dialog')
+    expect(within(selfDialog).getByText('卸载管理器')).toBeTruthy()
+    expect(api.uninstallCalls).toHaveLength(1)
+    fireEvent.click(within(selfDialog).getByRole('button', { name: '卸载' }))
+    const riskDialog = screen.getByRole('dialog')
+    expect(within(riskDialog).getByText(/恢复命令: dsh plugin --profile web add dsh-plugin-manager/)).toBeTruthy()
+    fireEvent.click(within(riskDialog).getByLabelText(/我了解卸载后管理界面会消失/))
+    // 上一次卸载的 busy 尚未复位时确认按钮暂时禁用; 等待其可用后再点击。
+    const confirmButton = within(riskDialog).getByRole('button', { name: '确认卸载' })
+    await waitFor(() => expect((confirmButton as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(confirmButton)
+    expect(api.uninstallCalls).toEqual([['web', 'dsh-global-prompt'], ['web', 'dsh-plugin-manager']])
+  })
+
+  it('restartPending 时显示待重启提示条, 停止按钮调用 stop, 复制按钮写入剪贴板', async () => {
     const api = makeFakeApi({
       async meta() {
         return {
@@ -176,11 +196,13 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
         }
       },
     })
-    render(<PluginManagerTab api={api} />)
+    render(<PluginManagerTab api={api} t={t} />)
     expect(await screen.findByTestId('restart-banner')).toBeTruthy()
     expect(screen.getByText(/cd E:\\repos\\dsh\s*\|\s*pnpm dsh web/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '停止 dsh' }))
     expect(api.stopCalls).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: '复制命令' }))
+    expect(await screen.findByText('已复制')).toBeTruthy()
   })
 
   it('加载失败显示错误与重试', async () => {
@@ -191,10 +213,29 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
         return (await makeFakeApi().state('web'))
       },
     })
-    render(<PluginManagerTab api={api} />)
-    expect(await screen.findByText('boom')).toBeTruthy()
+    render(<PluginManagerTab api={api} t={t} />)
+    expect(await screen.findByText(/boom/)).toBeTruthy()
     fail = false
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(await screen.findByText('@deepseek-ai/dsh-base')).toBeTruthy()
+  })
+
+  it('卡片展开显示行摘要与运行行, 超过 8 行可展开全部', async () => {
+    const manyRows = Array.from({ length: 10 }, (_, i) => ({
+      id: `row-${i}`, path: `include:row-${i}`, name: `pkg-${i}`, enabled: true, phase: 'active' as const,
+    }))
+    const api = makeFakeApi({
+      async state() {
+        const base = await makeFakeApi().state('web')
+        base.bundles = [{ ...base.bundles[0]!, name: 'many-plugin', origin: 'user', self: false, toggleable: true, disabledCount: 0, runtimeRows: manyRows }]
+        return base
+      },
+    })
+    render(<PluginManagerTab api={api} t={t} />)
+    const header = await screen.findByRole('button', { name: /^many-plugin/ })
+    fireEvent.click(header)
+    expect(screen.getByText(/共 10 行: 10 运行中, 0 已禁用, 0 失败/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '显示全部 10 行' }))
+    expect(screen.getByText('收起行列表')).toBeTruthy()
   })
 })

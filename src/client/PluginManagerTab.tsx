@@ -1,111 +1,141 @@
 /**
- * 插件管理标签页: profile 选择器、安装表单、bundle 卡片列表 (配置真相),
- * 待重启提示条与救援指引。API 以 prop 注入, 便于测试。
+ * 插件管理标签页: profile 切换、安装表单、bundle 卡片列表 (配置真相),
+ * 待重启提示条与救援指引。视觉与交互对齐 harness 设置界面:
+ * --dsw-* token、原语组件 (Button/Pill/StateDot/Input/Modal/RiskConfirmation)、
+ * 风险确认弹窗、折叠卡片。
  */
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
+import {
+  Button, Input, Modal, Pill, RiskConfirmation, StateDot, writeClipboard,
+  IconChevronDownOutline14, IconSearchOutline16,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   BundleState, InstallResult, MetaPayload, PluginManagerApi, StatePayload,
 } from './api'
+import type { PluginManagerLocaleKey } from './locales'
 import css from './PluginManagerTab.module.css'
+
+/** 标签页文案读取器 (注册面注入; 测试直接传字典)。 */
+export type ManagerT = (key: PluginManagerLocaleKey) => string
 
 export interface PluginManagerTabProps {
   api: PluginManagerApi
+  t: ManagerT
 }
 
 interface Notice {
-  kind: 'info' | 'error' | 'success'
+  kind: 'error' | 'success'
   text: string
 }
 
-/** 阶段徽标文案。 */
-const PHASE_LABEL: Record<string, string> = {
-  pending: '待加载',
-  loading: '加载中',
-  active: '运行中',
-  failed: '失败',
-  unloading: '卸载中',
+/** bundle 级状态点: 任一失败 → error; 有加载中 → ongoing; 全禁用 → warning; 有运行 → done。 */
+function bundleDot(bundle: BundleState): StateDotState | null {
+  if (bundle.runtimeRows.length === 0) return null
+  const phases = bundle.runtimeRows.map(row => row.phase)
+  if (phases.includes('failed')) return 'error'
+  if (phases.includes('pending') || phases.includes('loading') || phases.includes('unloading')) return 'ongoing'
+  if (phases.every(phase => phase === null)) return 'warning'
+  return 'done'
+}
+
+const PHASE_KEY: Record<string, PluginManagerLocaleKey> = {
+  pending: 'pending',
+  loading: 'loadingPhase',
+  active: 'active',
+  failed: 'failed',
+  unloading: 'unloading',
+}
+
+function fill(template: string, values: Record<string, string | number>): string {
+  let out = template
+  for (const [key, value] of Object.entries(values)) out = out.replace(`{${key}}`, String(value))
+  return out
 }
 
 function BundleCard(props: {
   bundle: BundleState
+  t: ManagerT
   onToggle: (bundle: BundleState, enabled: boolean) => void
-  onUninstall: (bundle: BundleState) => void
+  onUninstallRequest: (bundle: BundleState) => void
 }): ReactElement {
-  const { bundle, onToggle, onUninstall } = props
+  const { bundle, t, onToggle, onUninstallRequest } = props
   const [expanded, setExpanded] = useState(false)
-  const [confirmUninstall, setConfirmUninstall] = useState(false)
-  const [confirmSelf, setConfirmSelf] = useState(false)
+  const [showAll, setShowAll] = useState(false)
   const disabled = bundle.disabledCount > 0
   const isUser = bundle.origin === 'user'
-
-  const uninstallSteps = (): void => {
-    if (bundle.self) {
-      if (!confirmUninstall) { setConfirmUninstall(true); return }
-      if (!confirmSelf) { setConfirmSelf(true); return }
-    } else if (!confirmUninstall) {
-      setConfirmUninstall(true)
-      return
-    }
-    onUninstall(bundle)
-    setConfirmUninstall(false)
-    setConfirmSelf(false)
-  }
+  const dot = bundleDot(bundle)
+  const detailId = `pm-details-${bundle.name.replace(/[^a-zA-Z0-9]/g, '-')}`
+  const visibleRows = showAll ? bundle.runtimeRows : bundle.runtimeRows.slice(0, 8)
+  const activeCount = bundle.runtimeRows.filter(row => row.phase === 'active').length
+  const failedCount = bundle.runtimeRows.filter(row => row.phase === 'failed').length
 
   return (
-    <div className={css.card} data-testid={`bundle-${bundle.name}`}>
-      <div className={css.cardHeader}>
-        <button type="button" className={css.expander} onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>
-          {expanded ? '▾' : '▸'}
+    <li className={css.card} data-testid={`bundle-${bundle.name}`} data-open={expanded ? 'true' : undefined}>
+      <div className={css.cardRow}>
+        <button
+          type="button"
+          className={css.header}
+          aria-expanded={expanded}
+          aria-controls={detailId}
+          aria-label={`${bundle.name}${disabled ? `, ${fill(t('disabledRows'), { n: bundle.disabledCount })}` : ''}`}
+          onClick={() => { setExpanded(!expanded) }}
+        >
+          <span className={css.name} title={bundle.name}>{bundle.name}</span>
+          {bundle.version !== null && <span className={css.version}>{bundle.version}</span>}
+          <Pill className={css.originPill}>{t(bundle.origin === 'inbox' ? 'inbox' : 'user')}</Pill>
+          {disabled && <Pill className={css.disabledPill}>{fill(t('disabledRows'), { n: bundle.disabledCount })}</Pill>}
+          {dot !== null && <StateDot state={dot} className={css.dot} />}
+          <IconChevronDownOutline14 size={12} className={css.chevron} aria-hidden="true" />
         </button>
-        <span className={css.name}>{bundle.name}</span>
-        {bundle.version !== null && <span className={css.version}>{bundle.version}</span>}
-        <span className={bundle.origin === 'inbox' ? css.badgeInbox : css.badgeUser}>
-          {bundle.origin === 'inbox' ? '内置插件' : '用户安装插件'}
-        </span>
-        {disabled && <span className={css.badgeDisabled}>已禁用 {bundle.disabledCount} 行</span>}
         <span className={css.actions}>
           {isUser && !bundle.self && bundle.toggleable && (
-            <button type="button" className={css.action} onClick={() => onToggle(bundle, disabled)}>
-              {disabled ? '启用全部行' : '禁用'}
-            </button>
+            <Button variant="outline" size="sm" onClick={() => onToggle(bundle, disabled)}>
+              {disabled ? t('enableAll') : t('disable')}
+            </Button>
           )}
           {isUser && !bundle.self && !bundle.toggleable && (
-            <span className={css.notice}>含无 id 行, 无法开关, 请卸载</span>
+            <span className={css.notice}>{t('notToggleable')}</span>
           )}
           {isUser && (
-            <button type="button" className={css.actionDanger} onClick={uninstallSteps}>
-              {bundle.self
-                ? (confirmSelf ? '再次确认卸载管理器?' : (confirmUninstall ? '确认卸载管理器?' : '卸载'))
-                : (confirmUninstall ? '确认卸载?' : '卸载')}
-            </button>
+            <Button variant="outline" size="sm" className={css.uninstallButton} onClick={() => onUninstallRequest(bundle)}>
+              {t('uninstall')}
+            </Button>
           )}
-          {!isUser && <span className={css.notice}>只读</span>}
+          {!isUser && <span className={css.readOnly}>{t('readOnly')}</span>}
         </span>
       </div>
-      {confirmSelf && (
-        <div className={css.warn}>
-          卸载管理器自身会在下次启动后移除管理界面; 恢复命令: dsh plugin --profile &lt;profile&gt; add dsh-plugin-manager
-        </div>
-      )}
       {expanded && (
-        <div className={css.details}>
-          {bundle.runtimeRows.length === 0 && <div className={css.muted}>本进程暂无该插件的运行行</div>}
-          {bundle.runtimeRows.map(row => (
+        <div className={css.details} id={detailId}>
+          {bundle.runtimeRows.length === 0 && <div className={css.muted}>{t('noRuntimeRows')}</div>}
+          {bundle.runtimeRows.length > 0 && (
+            <div className={css.rowSummary}>
+              {fill(t('rowSummary'), { n: bundle.runtimeRows.length, active: activeCount, disabled: bundle.disabledCount, failed: failedCount })}
+            </div>
+          )}
+          {visibleRows.map(row => (
             <div key={row.id} className={css.row}>
-              <span className={css.rowId}>{row.id}</span>
+              <StateDot state={row.phase === null ? 'warning' : (row.phase === 'failed' ? 'error' : (row.phase === 'active' ? 'done' : 'ongoing'))} size={8} />
+              <code className={css.rowId}>{row.id}</code>
               {row.path !== row.id && <span className={css.muted}>{row.path}</span>}
               <span className={css.muted}>{row.name}</span>
-              <span className={row.enabled ? css.dotActive : css.dotDisabled} />
-              <span className={css.muted}>{row.phase === null ? '未挂载' : PHASE_LABEL[row.phase] ?? row.phase}</span>
+              <span className={css.muted}>
+                {row.phase === null ? t('unobserved') : t(PHASE_KEY[row.phase] ?? 'unobserved')}
+              </span>
             </div>
           ))}
+          {bundle.runtimeRows.length > 8 && (
+            <button type="button" className={css.showMore} onClick={() => { setShowAll(!showAll) }}>
+              {showAll ? t('showLess') : fill(t('showMore'), { n: bundle.runtimeRows.length })}
+            </button>
+          )}
         </div>
       )}
-    </div>
+    </li>
   )
 }
 
-export function PluginManagerTab({ api }: PluginManagerTabProps): ReactElement {
+export function PluginManagerTab({ api, t }: PluginManagerTabProps): ReactElement {
   const [profiles, setProfiles] = useState<string[]>([])
   const [profile, setProfile] = useState<string>('web')
   const [state, setState] = useState<StatePayload | null>(null)
@@ -116,7 +146,12 @@ export function PluginManagerTab({ api }: PluginManagerTabProps): ReactElement {
   const [busy, setBusy] = useState(false)
   const [sourceKind, setSourceKind] = useState<'registry' | 'file'>('registry')
   const [sourceValue, setSourceValue] = useState('')
+  const [riskOpen, setRiskOpen] = useState(false)
   const [riskAccepted, setRiskAccepted] = useState(false)
+  const [uninstallTarget, setUninstallTarget] = useState<BundleState | null>(null)
+  const [selfStage, setSelfStage] = useState<0 | 1 | 2>(0)
+  const [selfAccepted, setSelfAccepted] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [showRescue, setShowRescue] = useState(false)
 
   const refresh = useCallback(async (selected: string) => {
@@ -154,29 +189,32 @@ export function PluginManagerTab({ api }: PluginManagerTabProps): ReactElement {
     void refresh(name)
   }
 
+  const applyInstallResult = async (result: InstallResult): Promise<void> => {
+    const messages: string[] = []
+    if (result.kind === 'updated') {
+      messages.push(fill(t('updated'), { name: result.packageName, from: result.previousSpec ?? '?', to: result.newSpec }))
+      if ((result.cleanup?.staleIds.length ?? 0) > 0) {
+        messages.push(fill(t('staleKept'), { n: result.cleanup!.staleIds.length }))
+      }
+      if ((result.cleanup?.removeIds.length ?? 0) > 0) {
+        messages.push(fill(t('staleRemoved'), { n: result.cleanup!.removeIds.length }))
+      }
+    } else if (result.kind === 'installed') {
+      messages.push(fill(t('installed'), { name: result.packageName, spec: result.newSpec }))
+    } else {
+      messages.push(fill(t('layerlessInstalled'), { name: result.packageName }))
+    }
+    setNotice({ kind: 'success', text: messages.join('; ') })
+    await refresh(profile)
+  }
+
   const install = async (): Promise<void> => {
+    setRiskOpen(false)
     setBusy(true)
     setNotice(null)
     try {
-      const result = await api.install({ profile, kind: sourceKind, value: sourceValue.trim() })
-      const messages: string[] = []
-      if (result.kind === 'updated') {
-        messages.push(`已更新 ${result.packageName}: ${result.previousSpec ?? '?'} → ${result.newSpec}; 下次启动生效`)
-        if ((result.cleanup?.staleIds.length ?? 0) > 0) {
-          messages.push(`${result.cleanup!.staleIds.length} 条旧禁用行保留, 重启后失效`)
-        }
-        if ((result.cleanup?.removeIds.length ?? 0) > 0) {
-          messages.push(`已清理 ${result.cleanup!.removeIds.length} 条失效禁用行`)
-        }
-      } else if (result.kind === 'installed') {
-        messages.push(`已安装 ${result.packageName} (${result.newSpec}); 下次启动生效`)
-      } else {
-        messages.push(`${result.packageName} 已装为普通依赖, 未成为插件层 (未声明 dsh.bundle)`)
-      }
-      setNotice({ kind: 'success', text: messages.join('; ') })
+      await applyInstallResult(await api.install({ profile, kind: sourceKind, value: sourceValue.trim() }))
       setSourceValue('')
-      setRiskAccepted(false)
-      await refresh(profile)
     } catch (caught) {
       setNotice({ kind: 'error', text: caught instanceof Error ? caught.message : String(caught) })
     } finally {
@@ -189,7 +227,7 @@ export function PluginManagerTab({ api }: PluginManagerTabProps): ReactElement {
     setNotice(null)
     try {
       await api.toggle(profile, bundle.name, enabled)
-      setNotice({ kind: 'success', text: enabled ? `${bundle.name} 已启用全部行 (即时生效)` : `${bundle.name} 已禁用 (即时生效)` })
+      setNotice({ kind: 'success', text: fill(enabled ? t('toggleEnabled') : t('toggleDisabled'), { name: bundle.name }) })
       await refresh(profile)
     } catch (caught) {
       setNotice({ kind: 'error', text: caught instanceof Error ? caught.message : String(caught) })
@@ -199,17 +237,25 @@ export function PluginManagerTab({ api }: PluginManagerTabProps): ReactElement {
   }
 
   const uninstall = async (bundle: BundleState): Promise<void> => {
+    setUninstallTarget(null)
+    setSelfStage(0)
+    setSelfAccepted(false)
     setBusy(true)
     setNotice(null)
     try {
       await api.uninstall(profile, bundle.name)
-      setNotice({ kind: 'success', text: `${bundle.name} 已卸载; 下次启动生效 (当前进程仍挂载)` })
+      setNotice({ kind: 'success', text: fill(t('uninstallDone'), { name: bundle.name }) })
       await refresh(profile)
     } catch (caught) {
       setNotice({ kind: 'error', text: caught instanceof Error ? caught.message : String(caught) })
     } finally {
       setBusy(false)
     }
+  }
+
+  const requestUninstall = (bundle: BundleState): void => {
+    if (bundle.self) { setSelfStage(1); setUninstallTarget(bundle); return }
+    setUninstallTarget(bundle)
   }
 
   const stopDsh = async (): Promise<void> => {
@@ -222,90 +268,164 @@ export function PluginManagerTab({ api }: PluginManagerTabProps): ReactElement {
 
   const copyCommands = async (): Promise<void> => {
     if (meta === null) return
-    await navigator.clipboard?.writeText(meta.launch.restartCommands.join('\n')).catch(() => {})
+    await writeClipboard(meta.launch.restartCommands.join('\n')).catch(() => {})
+    setCopied(true)
+    setTimeout(() => { setCopied(false) }, 1500)
   }
 
-  const canSubmit = !busy && sourceValue.trim() !== '' && riskAccepted
+  const sourcePlaceholder = sourceKind === 'registry' ? t('sourcePlaceholderRegistry') : t('sourcePlaceholderFile')
+  const canSubmit = !busy && sourceValue.trim() !== ''
 
   return (
-    <div className={css.tab} data-testid="plugin-manager-tab">
+    <div className={css.section} aria-busy={loading} data-testid="plugin-manager-tab">
       {meta?.restartPending === true && (
-        <div className={css.banner} data-testid="restart-banner">
-          <span>安装/卸载已写入, 重启 dsh 后生效。</span>
-          <span className={css.commands}>{meta.launch.restartCommands.join('  |  ')}</span>
-          <button type="button" className={css.action} onClick={copyCommands}>复制命令</button>
-          {meta.canStop && (
-            <button type="button" className={css.actionDanger} onClick={() => void stopDsh()}>停止 dsh</button>
-          )}
+        <div className={css.banner} data-testid="restart-banner" role="status">
+          <span>{t('restartBanner')}</span>
+          <code className={css.commands}>{meta.launch.restartCommands.join('  |  ')}</code>
+          <Button size="sm" onClick={() => void copyCommands()}>{copied ? t('copied') : t('copyCommands')}</Button>
+          {meta.canStop && <Button size="sm" variant="outline" onClick={() => void stopDsh()}>{t('stopDsh')}</Button>}
         </div>
       )}
 
-      <div className={css.toolbar}>
-        <label className={css.muted}>profile</label>
-        <select value={profile} onChange={event => selectProfile(event.target.value)} data-testid="profile-select">
-          {profiles.map(name => <option key={name} value={name}>{name}</option>)}
-        </select>
+      <div className={css.catalogHeading}>
+        <h3>{t('tab')}</h3>
+        {state !== null && <span>{state.bundles.length}</span>}
       </div>
 
-      {notice !== null && <div className={notice.kind === 'error' ? css.error : css.success} role="status">{notice.text}</div>}
+      <div className={css.profileRow} data-testid="profile-select">
+        <span className={css.profileLabel}>{t('profile')}</span>
+        {profiles.map(name => (
+          <Pill key={name} active={name === profile} onClick={() => selectProfile(name)}>{name}</Pill>
+        ))}
+      </div>
+
+      {notice !== null && <p className={notice.kind === 'error' ? css.noticeError : css.noticeSuccess} role="status">{notice.text}</p>}
 
       <div className={css.installForm} data-testid="install-form">
-        <div className={css.sourceSwitch}>
-          <button type="button" className={sourceKind === 'registry' ? css.active : css.action} onClick={() => setSourceKind('registry')}>npm 包名</button>
-          <button type="button" className={sourceKind === 'file' ? css.active : css.action} onClick={() => setSourceKind('file')}>本地目录</button>
+        <div className={css.installHeadingRow}>
+          <h3>{t('installHeading')}</h3>
         </div>
-        <input
-          className={css.input}
-          value={sourceValue}
-          placeholder={sourceKind === 'registry' ? '例如 dsh-global-prompt 或 @scope/pkg@^1.0.0' : '本地目录绝对路径'}
-          onChange={event => setSourceValue(event.target.value)}
-          disabled={busy}
-        />
-        <label className={css.risk}>
-          <input type="checkbox" checked={riskAccepted} onChange={event => setRiskAccepted(event.target.checked)} disabled={busy} />
-          我了解该插件代码将随 dsh 进程执行, 仅安装我信任的来源
-        </label>
-        <button type="button" className={css.actionPrimary} disabled={!canSubmit} onClick={() => void install()}>
-          {busy ? '执行中…' : '安装'}
-        </button>
+        <div className={css.sourceSwitch}>
+          <Pill active={sourceKind === 'registry'} onClick={() => setSourceKind('registry')}>{t('sourceRegistry')}</Pill>
+          <Pill active={sourceKind === 'file'} onClick={() => setSourceKind('file')}>{t('sourceFile')}</Pill>
+        </div>
+        <div className={css.installRow}>
+          <Input
+            icon={<IconSearchOutline16 aria-hidden="true" />}
+            value={sourceValue}
+            placeholder={sourcePlaceholder}
+            aria-label={sourcePlaceholder}
+            disabled={busy}
+            onChange={event => setSourceValue(event.currentTarget.value)}
+          />
+          <Button variant="primary" disabled={!canSubmit} onClick={() => { setRiskAccepted(false); setRiskOpen(true) }}>
+            {busy ? t('installing') : t('install')}
+          </Button>
+        </div>
       </div>
 
+      <RiskConfirmation
+        open={riskOpen}
+        title={t('riskTitle')}
+        description={t('riskDescription')}
+        acknowledgeLabel={t('riskAcknowledge')}
+        cancelLabel={t('cancel')}
+        confirmLabel={t('confirmInstall')}
+        acknowledged={riskAccepted}
+        disabled={busy}
+        onAcknowledgedChange={setRiskAccepted}
+        onCancel={() => { setRiskOpen(false) }}
+        onConfirm={() => void install()}
+      />
+
+      <Modal
+        open={uninstallTarget !== null && !uninstallTarget.self}
+        onClose={() => { setUninstallTarget(null) }}
+        title={uninstallTarget === null ? t('uninstall') : fill(t('uninstallTitle'), { name: uninstallTarget.name })}
+        closeLabel={t('cancel')}
+        description={t('uninstallDescription')}
+        footer={(
+          <>
+            <Button variant="outline" onClick={() => { setUninstallTarget(null) }}>{t('cancel')}</Button>
+            <Button variant="primary" onClick={() => uninstallTarget !== null && void uninstall(uninstallTarget)}>
+              {t('confirmUninstall')}
+            </Button>
+          </>
+        )}
+      />
+
+      <Modal
+        open={selfStage === 1}
+        onClose={() => { setSelfStage(0); setUninstallTarget(null) }}
+        title={t('selfUninstallTitle')}
+        closeLabel={t('cancel')}
+        description={t('selfUninstallDescription')}
+        footer={(
+          <>
+            <Button variant="outline" onClick={() => { setSelfStage(0); setUninstallTarget(null) }}>{t('cancel')}</Button>
+            <Button variant="primary" onClick={() => { setSelfStage(2) }}>{t('uninstall')}</Button>
+          </>
+        )}
+      />
+
+      <RiskConfirmation
+        open={selfStage === 2}
+        title={t('selfUninstallTitle')}
+        description={fill(t('selfUninstallCommand'), { profile })}
+        acknowledgeLabel={t('selfAcknowledge')}
+        cancelLabel={t('cancel')}
+        confirmLabel={t('confirmUninstall')}
+        acknowledged={selfAccepted}
+        disabled={busy}
+        onAcknowledgedChange={setSelfAccepted}
+        onCancel={() => { setSelfStage(0); setUninstallTarget(null) }}
+        onConfirm={() => uninstallTarget !== null && void uninstall(uninstallTarget)}
+      />
+
       {error !== null && (
-        <div className={css.error} role="alert">
-          {error}
-          <button type="button" className={css.action} onClick={() => void refresh(profile)}>重试</button>
+        <div className={css.failure} role="alert">
+          <p>{t('error')} {error}</p>
+          <Button size="sm" onClick={() => void refresh(profile)}>{t('retry')}</Button>
         </div>
       )}
 
-      {loading && <div className={css.muted}>加载中…</div>}
+      {loading && <p className={css.status}>{t('loading')}</p>}
 
       {state !== null && !loading && (
-        <div className={css.bundles}>
-          {state.bundles.map(bundle => (
-            <BundleCard key={bundle.name} bundle={bundle} onToggle={bundle => void toggle(bundle, bundle.disabledCount > 0)} onUninstall={bundle => void uninstall(bundle)} />
-          ))}
-          {state.bundles.length === 0 && <div className={css.muted}>该 profile 还没有任何插件</div>}
+        <>
+          {state.bundles.length === 0 && <p className={css.status}>{t('empty')}</p>}
+          <ul className={css.cards}>
+            {state.bundles.map(bundle => (
+              <BundleCard
+                key={bundle.name}
+                bundle={bundle}
+                t={t}
+                onToggle={bundle => void toggle(bundle, bundle.disabledCount > 0)}
+                onUninstallRequest={requestUninstall}
+              />
+            ))}
+          </ul>
           {state.layerless.length > 0 && (
-            <div className={css.layerless} data-testid="layerless">
-              <div className={css.muted}>已装依赖但未成为插件层 (未声明 dsh.bundle): {state.layerless.join(', ')}</div>
-            </div>
+            <p className={css.status} data-testid="layerless">
+              {fill(t('layerless'), { names: state.layerless.join(', ') })}
+            </p>
           )}
           {state.homeDisableIds.length > 0 && (
-            <div className={css.muted} data-testid="home-rows">
-              机器级补丁层含 {state.homeDisableIds.length} 条禁用行 (只读): {state.homeDisableIds.join(', ')}
-            </div>
+            <p className={css.status} data-testid="home-rows">
+              {fill(t('homeRows'), { n: state.homeDisableIds.length, ids: state.homeDisableIds.join(', ') })}
+            </p>
           )}
-        </div>
+        </>
       )}
 
-      <button type="button" className={css.action} onClick={() => setShowRescue(value => !value)}>
-        {showRescue ? '收起救援指引' : '救援指引'}
+      <button type="button" className={css.rescueToggle} onClick={() => { setShowRescue(!showRescue) }}>
+        {showRescue ? t('collapseRescue') : t('rescue')}
       </button>
       {showRescue && (
         <div className={css.rescue} data-testid="rescue-guide">
-          <p>若某个插件导致 dsh 启动失败 (界面打不开), 在终端执行:</p>
-          <pre>{`dsh plugin --profile ${profile} remove <包名>`}</pre>
-          <p>或直接编辑 $DSH_HOME/profiles/&lt;profile&gt;/package.json, 从 dsh.profile.bundles 与 dependencies 移除该包。</p>
+          <p>{t('rescueBody')}</p>
+          <pre>{fill(t('rescueCommand'), { profile })}</pre>
+          <p>{t('rescueManual')}</p>
         </div>
       )}
     </div>
