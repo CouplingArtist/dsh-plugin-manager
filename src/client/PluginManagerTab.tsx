@@ -288,10 +288,18 @@ export function PluginManagerTab({ api, t }: PluginManagerTabProps): ReactElemen
     <div className={css.section} aria-busy={loading} data-testid="plugin-manager-tab">
       {meta?.restartPending === true && (
         <div className={css.banner} data-testid="restart-banner" role="status">
-          <span>{t('restartBanner')}</span>
-          <code className={css.commands}>{meta.launch.restartCommands.join('  |  ')}</code>
-          <Button size="sm" onClick={() => void copyCommands()}>{copied ? t('copied') : t('copyCommands')}</Button>
-          {meta.canStop && <Button size="sm" variant="outline" onClick={() => void stopDsh()}>{t('stopDsh')}</Button>}
+          <div className={css.bannerTitle}>{t('restartBanner')}</div>
+          <ol className={css.bannerSteps}>
+            <li className={css.bannerStep}>
+              <span>{t('restartStepStop')}</span>
+              {meta.canStop && <Button size="sm" variant="outline" onClick={() => void stopDsh()}>{t('stopDsh')}</Button>}
+            </li>
+            <li className={css.bannerStep}>
+              <span>{t('restartStepRun')}</span>
+              <code className={css.commands}>{meta.launch.restartCommands.join('  |  ')}</code>
+              <Button size="sm" onClick={() => void copyCommands()}>{copied ? t('copied') : t('copyCommands')}</Button>
+            </li>
+          </ol>
         </div>
       )}
 
