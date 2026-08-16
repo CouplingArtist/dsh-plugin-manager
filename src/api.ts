@@ -4,6 +4,10 @@
  * index.ts。
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { dirname, join } from 'node:path'
 import {
   classifyManifest, collectBundleIds, disableBundle, enableBundle, homePatchPath,
   listProfiles, readInstalledVersion, readPatchFile, readPatchRows, readProfileManifest,
@@ -111,6 +115,51 @@ function requireSpec(payload: unknown): InstallSpec {
   throw new HttpError(400, 'kind 必须是 registry 或 file')
 }
 
+/** 拖入导入的单个文件: 相对路径与文本内容。 */
+interface ImportFilePayload {
+  path: string
+  content: string
+}
+
+/** 单次导入最多 500 个文件、总字节数上限 8 MiB (与客户端读取器一致)。 */
+const MAX_IMPORT_FILES = 500
+const MAX_IMPORT_BYTES = 8 * 1024 * 1024
+
+/** 相对路径白名单: 拒绝绝对路径、盘符、反斜杠与 .. 段, 防止写出临时目录。 */
+function isSafeRelativePath(path: string): boolean {
+  if (path === '' || path.startsWith('/') || path.startsWith('\\')) return false
+  if (/^[A-Za-z]:/.test(path)) return false
+  const segments = path.split(/[/\\]/)
+  return segments.every(segment => segment !== '..' && segment !== '.' && segment !== '')
+}
+
+/** 校验拖入导入的文件树形状与上限。 */
+function requireImportFiles(payload: unknown): ImportFilePayload[] {
+  if (typeof payload !== 'object' || payload === null) throw new HttpError(400, '缺少字段 files')
+  const files = (payload as Record<string, unknown>).files
+  if (!Array.isArray(files) || files.length === 0) throw new HttpError(400, 'files 必须是非空数组')
+  if (files.length > MAX_IMPORT_FILES) {
+    throw new HttpError(413, `导入文件数超过 ${MAX_IMPORT_FILES} 个上限`)
+  }
+  let totalBytes = 0
+  const result: ImportFilePayload[] = []
+  for (const file of files) {
+    if (typeof file !== 'object' || file === null) throw new HttpError(400, 'files 每项必须是对象')
+    const path = (file as Record<string, unknown>).path
+    const content = (file as Record<string, unknown>).content
+    if (typeof path !== 'string' || typeof content !== 'string') {
+      throw new HttpError(400, 'files 每项需要字符串 path 与 content')
+    }
+    if (!isSafeRelativePath(path)) throw new HttpError(400, `非法文件路径 ${JSON.stringify(path)}`)
+    totalBytes += content.length
+    if (totalBytes > MAX_IMPORT_BYTES) {
+      throw new HttpError(413, '导入文件夹总大小超过 8 MiB 上限')
+    }
+    result.push({ path, content })
+  }
+  return result
+}
+
 /** 一个 bundle 在 state 里的投影。 */
 interface BundleState {
   name: string
@@ -170,7 +219,8 @@ function toHttpStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status
   const message = error instanceof Error ? error.message : String(error)
   if (message.includes('未安装') || message.includes('不是该 profile 的依赖') || message.includes('不存在或未初始化')
-    || message.includes('内置插件') || message.includes('自身') || message.includes('无 id') || message.includes('非法')) {
+    || message.includes('内置插件') || message.includes('自身') || message.includes('无 id') || message.includes('非法')
+    || message.includes('未声明') || message.includes('没有 package.json')) {
     return 400
   }
   return 500
@@ -240,6 +290,31 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
         } else {
           await disableBundle(deps.home, profile, packageName)
           sendJson(res, 200, { enabled: false, removed: null })
+        }
+        return
+      }
+      if (req.method === 'POST' && suffix === 'import') {
+        const payload = await readJsonBody(req)
+        const profile = requireProfile(payload)
+        const files = requireImportFiles(payload)
+        // 拖入路径以根文件夹名开头; 安装目录是那唯一的根文件夹。
+        const roots = new Set(files.map(file => file.path.split(/[/\\]/)[0]!))
+        if (roots.size !== 1) throw new HttpError(400, '一次只能导入一个插件文件夹')
+        const root = [...roots][0]!
+        const dir = join(tmpdir(), `dsh-plugin-manager-import-${randomUUID()}`)
+        try {
+          for (const file of files) {
+            const target = join(dir, file.path.slice(root.length + 1))
+            await mkdir(dirname(target), { recursive: true })
+            await writeFile(target, file.content, 'utf8')
+          }
+          const result = await installBundle(deps.home, profile, { kind: 'file', value: dir }, deps.runner)
+          restartPending = true
+          deps.onMutation?.()
+          sendJson(res, 200, result)
+        } finally {
+          // file: 安装是拷贝语义, 落盘源目录用完即清, 不残留。
+          await rm(dir, { recursive: true, force: true }).catch(() => {})
         }
         return
       }

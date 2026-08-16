@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dump } from 'js-yaml'
 import { createApiHandler, type ApiDeps, type RuntimeRow } from '../src/api'
 import type { PnpmRunner } from '../src/lifecycle'
@@ -57,18 +58,20 @@ async function makeFixture(): Promise<Fixture> {
     calls.push(args)
     if (args[0] === 'add') {
       const manifestPath = join(cwd, 'package.json')
-      const manifest = JSON.parse(await import('node:fs/promises').then(fs => fs.readFile(manifestPath, 'utf8'))) as Record<string, unknown>
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>
       const dependencies = (manifest.dependencies ?? {}) as Record<string, string>
       const spec = args[1] ?? ''
       if (spec.startsWith('file:')) {
         const dirPath = spec.slice('file:'.length)
-        const name = (JSON.parse(await import('node:fs/promises').then(fs => fs.readFile(join(dirPath, 'package.json'), 'utf8'))) as { name: string }).name
+        const name = (JSON.parse(await readFile(join(dirPath, 'package.json'), 'utf8')) as { name: string }).name
         dependencies[name] = spec
+        // 模拟 pnpm file: 的拷贝语义: 源目录整体复制进 node_modules。
+        await cp(dirPath, join(cwd, 'node_modules', name), { recursive: true })
       } else {
         dependencies[spec.replace(/@[^/@]+$/, '').replace(/@$/, '')] = spec
       }
       manifest.dependencies = dependencies
-      await import('node:fs/promises').then(fs => fs.writeFile(manifestPath, JSON.stringify(manifest)))
+      await writeFile(manifestPath, JSON.stringify(manifest))
     }
     return { code: 0, stderr: '' }
   }) as PnpmRunner & { calls: string[][] }
@@ -207,6 +210,56 @@ describe('插件管理 HTTP 适配层 (seam 3)', () => {
     const response = await post(base, '/stop', {})
     expect(response.status).toBe(200)
     expect(fixture.stops).toBe(1)
+  })
+
+  it('POST /import 落盘拖入的文件树并以 file: 安装, 临时目录随后清理', async () => {
+    const response = await post(base, '/import', {
+      profile: 'web',
+      files: [
+        { path: 'probe-plugin/package.json', content: JSON.stringify({ name: 'probe-plugin', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }) },
+        { path: 'probe-plugin/cordis.patch.yml', content: '- insert:\n    - id: probe\n      name: probe-plugin\n' },
+      ],
+    })
+    expect(response.status).toBe(200)
+    const result = await response.json() as { kind: string; packageName: string }
+    expect(result.kind).toBe('installed')
+    expect(result.packageName).toBe('probe-plugin')
+    expect(fixture.runner.calls.length).toBe(1)
+    const spec = fixture.runner.calls[0]?.[1] ?? ''
+    expect(spec.startsWith('file:')).toBe(true)
+    const tempDir = spec.slice('file:'.length)
+    // 清理发生在响应之后, 等待其完成。
+    await vi.waitFor(() => expect(existsSync(tempDir)).toBe(false))
+    const manifest = JSON.parse(await readFile(join(fixture.home, 'profiles', 'web', 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }
+    expect(manifest.dependencies?.['probe-plugin']?.startsWith('file:')).toBe(true)
+  })
+
+  it('POST /import 拒绝路径穿越与绝对路径, 且不跑 pnpm', async () => {
+    const traversal = await post(base, '/import', {
+      profile: 'web',
+      files: [{ path: '../evil/package.json', content: '{}' }],
+    })
+    expect(traversal.status).toBe(400)
+    const absolute = await post(base, '/import', {
+      profile: 'web',
+      files: [{ path: 'C:\\evil\\package.json', content: '{}' }],
+    })
+    expect(absolute.status).toBe(400)
+    expect(fixture.runner.calls).toEqual([])
+  })
+
+  it('POST /import 超出总字节数上限返回 413', async () => {
+    const big = 'x'.repeat(4 * 1024 * 1024)
+    const response = await post(base, '/import', {
+      profile: 'web',
+      files: [
+        { path: 'a/package.json', content: big },
+        { path: 'b/package.json', content: big },
+        { path: 'c/package.json', content: big },
+      ],
+    })
+    expect(response.status).toBe(413)
+    expect(fixture.runner.calls).toEqual([])
   })
 
   it('非 JSON 请求体返回 400', async () => {

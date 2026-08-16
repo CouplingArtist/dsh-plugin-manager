@@ -82,7 +82,7 @@ export function Modal({ open, title, description, children, footer }: {
   )
 }
 
-export function RiskConfirmation({ open, description, acknowledgeLabel, cancelLabel, confirmLabel, acknowledged, disabled = false, onAcknowledgedChange, onCancel, onConfirm }: {
+export function RiskConfirmation({ open, title, description, acknowledgeLabel, cancelLabel, confirmLabel, acknowledged, disabled = false, onAcknowledgedChange, onCancel, onConfirm }: {
   open: boolean
   title: string
   description: string
@@ -97,7 +97,7 @@ export function RiskConfirmation({ open, description, acknowledgeLabel, cancelLa
 }) {
   if (!open) return null
   return (
-    <div role="dialog">
+    <div role="dialog" aria-label={title}>
       <p>{description}</p>
       <label>
         <input
