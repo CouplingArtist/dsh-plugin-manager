@@ -2,6 +2,8 @@
 
 在 DeepSeek Harness 的 Web 设置界面管理**可安装插件** (profile bundle): 列出、区分来源、安装、卸载、启用与禁用。
 
+![alt text](assets\plugin-manager-setting-page.png)
+
 ## 安装
 
 ```powershell
