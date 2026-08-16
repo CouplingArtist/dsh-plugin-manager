@@ -81,16 +81,24 @@ function BundleCard(props: {
           aria-label={`${bundle.name}${disabled ? `, ${fill(t('disabledRows'), { n: bundle.disabledCount })}` : ''}`}
           onClick={() => { setExpanded(!expanded) }}
         >
+          <span className={css.leading}>
+            <IconChevronDownOutline14 size={12} className={css.chevron} aria-hidden="true" />
+            <span className={css.dotSlot}>{dot !== null && <StateDot state={dot} />}</span>
+          </span>
           <span className={css.name} title={bundle.name}>{bundle.name}</span>
           {bundle.version !== null && <span className={css.version}>{bundle.version}</span>}
           {bundle.origin === 'inbox' && <Pill className={css.originPill}>{t('inbox')}</Pill>}
           {disabled && <Pill className={css.disabledPill}>{fill(t('disabledRows'), { n: bundle.disabledCount })}</Pill>}
-          {dot !== null && <StateDot state={dot} className={css.dot} />}
-          <IconChevronDownOutline14 size={12} className={css.chevron} aria-hidden="true" />
         </button>
         <span className={css.actions}>
-          {isUser && !bundle.self && bundle.toggleable && (
-            <Button variant="outline" size="sm" onClick={() => onToggle(bundle, disabled)}>
+          {isUser && bundle.toggleable && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={bundle.self}
+              title={bundle.self ? t('selfDisableHint') : undefined}
+              onClick={() => onToggle(bundle, disabled)}
+            >
               {disabled ? t('enableAll') : t('disable')}
             </Button>
           )}
@@ -287,23 +295,10 @@ export function PluginManagerTab({ api, t }: PluginManagerTabProps): ReactElemen
         </div>
       )}
 
-      <div className={css.catalogHeading}>
-        <h3>{t('tab')}</h3>
-        {state !== null && <span>{state.bundles.length}</span>}
-      </div>
-
-      <div className={css.profileRow} data-testid="profile-select">
-        <span className={css.profileLabel}>{t('profile')}</span>
-        {profiles.map(name => (
-          <Pill key={name} active={name === profile} onClick={() => selectProfile(name)}>{name}</Pill>
-        ))}
-      </div>
-
-      {notice !== null && <p className={notice.kind === 'error' ? css.noticeError : css.noticeSuccess} role="status">{notice.text}</p>}
-
       <div className={css.installForm} data-testid="install-form">
         <div className={css.installHeadingRow}>
           <h3>{t('installHeading')}</h3>
+          <span className={css.installTarget}>{fill(t('installTarget'), { profile })}</span>
         </div>
         <div className={css.sourceSwitch}>
           <Pill active={sourceKind === 'registry'} onClick={() => setSourceKind('registry')}>{t('sourceRegistry')}</Pill>
@@ -323,6 +318,20 @@ export function PluginManagerTab({ api, t }: PluginManagerTabProps): ReactElemen
           </Button>
         </div>
       </div>
+
+      <div className={css.catalogHeading}>
+        <h3>{t('tab')}</h3>
+        {state !== null && <span>{state.bundles.length}</span>}
+      </div>
+
+      <div className={css.profileRow} data-testid="profile-select">
+        <span className={css.profileLabel}>{t('profile')}</span>
+        {profiles.map(name => (
+          <Pill key={name} active={name === profile} onClick={() => selectProfile(name)}>{name}</Pill>
+        ))}
+      </div>
+
+      {notice !== null && <p className={notice.kind === 'error' ? css.noticeError : css.noticeSuccess} role="status">{notice.text}</p>}
 
       <RiskConfirmation
         open={riskOpen}

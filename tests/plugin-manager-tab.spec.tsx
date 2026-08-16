@@ -79,9 +79,12 @@ afterEach(() => {
 })
 
 describe('插件管理标签页 (seam 3 客户端)', () => {
-  it('渲染 profile 切换、卡片徽标、只读提示、无 id 行提示、layerless 与机器级提示', async () => {
+  it('渲染安装区 (含目标 profile)、profile 切换、卡片徽标、只读提示、无 id 行提示、layerless 与机器级提示', async () => {
     render(<PluginManagerTab api={makeFakeApi()} t={t} />)
     expect(await screen.findByText('@deepseek-ai/dsh-base')).toBeTruthy()
+    expect(screen.getByText('安装插件')).toBeTruthy()
+    expect(screen.getByText('安装到 profile: web')).toBeTruthy()
+    expect(screen.getByText('插件管理')).toBeTruthy()
     expect(screen.getByText('内置')).toBeTruthy()
     expect(screen.queryByText('用户安装插件')).toBeNull()
     expect(screen.getByText('只读')).toBeTruthy()
@@ -91,8 +94,9 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     expect(screen.getByRole('button', { name: 'headless' })).toBeTruthy()
   })
 
-  it('内置插件无操作按钮; 用户插件有禁用与卸载', async () => {
-    render(<PluginManagerTab api={makeFakeApi()} t={t} />)
+  it('内置插件无操作按钮; 用户插件有禁用与卸载; 管理器自身的禁用按钮禁用不可点', async () => {
+    const api = makeFakeApi()
+    render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
     const inboxCard = screen.getByTestId('bundle-@deepseek-ai/dsh-base')
     expect(within(inboxCard).queryByText('禁用')).toBeNull()
@@ -100,6 +104,11 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     const userCard = screen.getByTestId('bundle-dsh-global-prompt')
     expect(within(userCard).getByText('禁用')).toBeTruthy()
     expect(within(userCard).getByText('卸载')).toBeTruthy()
+    const selfCard = screen.getByTestId('bundle-dsh-plugin-manager')
+    const selfDisable = within(selfCard).getByRole('button', { name: '禁用' })
+    expect((selfDisable as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(selfDisable)
+    expect(api.toggleCalls).toEqual([])
   })
 
   it('禁用调用 toggle 并显示即时生效提示', async () => {
