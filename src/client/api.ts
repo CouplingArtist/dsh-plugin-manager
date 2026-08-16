@@ -39,7 +39,7 @@ export interface MetaPayload {
 
 export interface InstallInput {
   profile: string
-  kind: 'registry' | 'file'
+  /** npm 包名或本地文件夹 / Zip 包绝对路径, 宿主自动识别。 */
   value: string
 }
 

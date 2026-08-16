@@ -201,7 +201,7 @@ describe('插件管理 HTTP 适配层 (seam 3)', () => {
     state = await (await fetch(`${base}/state?profile=web`)).json() as { bundles: Array<{ name: string; disabledCount: number }> }
     expect(state.bundles.find(entry => entry.name === 'dsh-global-prompt')?.disabledCount).toBe(0)
 
-    const install = await post(base, '/install', { profile: 'web', kind: 'registry', value: 'new-plugin' })
+    const install = await post(base, '/install', { profile: 'web', value: 'new-plugin' })
     expect(install.status).toBe(200)
     expect((await (await fetch(`${base}/meta`)).json() as { restartPending: boolean }).restartPending).toBe(true)
   })
@@ -215,11 +215,13 @@ describe('插件管理 HTTP 适配层 (seam 3)', () => {
     expect((await self.json() as { error: string }).error).toContain('自身')
   })
 
-  it('POST /install 与 /uninstall 的参数白名单: 非法 profile 名或包名 400', async () => {
-    const badProfile = await post(base, '/install', { profile: '../evil', kind: 'registry', value: 'x' })
+  it('POST /install 与 /uninstall 的参数白名单: 非法 profile 名或安装值 400', async () => {
+    const badProfile = await post(base, '/install', { profile: '../evil', value: 'x' })
     expect(badProfile.status).toBe(400)
-    const badPackage = await post(base, '/install', { profile: 'web', kind: 'registry', value: 'rm -rf /' })
+    const badPackage = await post(base, '/install', { profile: 'web', value: 'rm -rf /' })
     expect(badPackage.status).toBe(400)
+    const relativePath = await post(base, '/install', { profile: 'web', value: '..\\plugin' })
+    expect(relativePath.status).toBe(400)
     const badUninstall = await post(base, '/uninstall', { profile: 'web', packageName: '@@' })
     expect(badUninstall.status).toBe(400)
     expect(fixture.runner.calls).toEqual([])
@@ -249,7 +251,7 @@ describe('插件管理 HTTP 适配层 (seam 3)', () => {
       'probe-plugin/package.json': JSON.stringify({ name: 'probe-plugin', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }),
       'probe-plugin/cordis.patch.yml': '- insert:\n    - id: probe\n      name: probe-plugin\n',
     }))
-    const response = await post(base, '/install', { profile: 'web', kind: 'file', value: zipPath })
+    const response = await post(base, '/install', { profile: 'web', value: zipPath })
     expect(response.status).toBe(200)
     const result = await response.json() as { kind: string; packageName: string }
     expect(result.kind).toBe('installed')
@@ -267,7 +269,7 @@ describe('插件管理 HTTP 适配层 (seam 3)', () => {
   it('POST /install 拒绝 zip-slip 包且不跑 pnpm', async () => {
     const zipPath = join(fixture.dir, 'evil.zip')
     await writeFile(zipPath, await makeZip({ '../evil.txt': 'x' }))
-    const response = await post(base, '/install', { profile: 'web', kind: 'file', value: zipPath })
+    const response = await post(base, '/install', { profile: 'web', value: zipPath })
     expect(response.status).toBe(400)
     expect(fixture.runner.calls).toEqual([])
   })

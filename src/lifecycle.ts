@@ -112,6 +112,23 @@ function parseRegistryName(spec: string): string {
   return name
 }
 
+/** 是否为绝对路径 (Windows 盘符、POSIX 根或 UNC)。 */
+export function isAbsolutePath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('/') || path.startsWith('\\\\')
+}
+
+/**
+ * 自动识别安装值: 绝对路径 → file (Zip 与否由调用方按扩展名分流);
+ * 其余按 npm 包名形状校验 → registry; 都不满足则抛出。
+ * @throws InvalidPackageNameError
+ */
+export function detectInstallSpec(value: string): InstallSpec {
+  const trimmed = value.trim()
+  if (isAbsolutePath(trimmed)) return { kind: 'file', value: trimmed }
+  parseRegistryName(trimmed) // 校验并丢弃解析结果
+  return { kind: 'registry', value: trimmed }
+}
+
 /** 从任意目录读取 bundle 声明: 是否声明 patch、插入行 id 与无 id 行数。 */
 async function readBundlePatchIdsFrom(dir: string): Promise<{ hasBundle: boolean; ids: string[]; idless: number }> {
   const manifestPath = join(dir, 'package.json')

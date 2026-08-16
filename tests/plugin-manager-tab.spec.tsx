@@ -86,11 +86,13 @@ afterEach(() => {
 
 describe('插件管理标签页 (seam 3 客户端)', () => {
   it('渲染安装区 (含目标 profile)、profile 切换、卡片徽标、只读提示、无 id 行提示、layerless 与机器级提示', async () => {
-    render(<PluginManagerTab api={makeFakeApi()} t={t} />)
+    render(<PluginManagerTab api={makeFakeApi()} t={t} pickDirectory={vi.fn(async () => null)} />)
     expect(await screen.findByText('@deepseek-ai/dsh-base')).toBeTruthy()
     expect(screen.getByText('安装插件')).toBeTruthy()
     expect(screen.getByText('安装到 profile:')).toBeTruthy()
-    expect(screen.getByText('安装方式:')).toBeTruthy()
+    expect(screen.getByText('选择文件夹或Zip路径:')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '选择文件夹…' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '选择 Zip…' })).toBeTruthy()
     expect(screen.getByText('插件管理')).toBeTruthy()
     expect(screen.getByText('内置')).toBeTruthy()
     expect(screen.queryByText('用户安装插件')).toBeNull()
@@ -134,28 +136,27 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     await screen.findByText('@deepseek-ai/dsh-base')
     const submit = screen.getByRole('button', { name: '安装' })
     expect((submit as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(screen.getByPlaceholderText(/dsh-global-prompt/), { target: { value: 'new-plugin@^1.0.0' } })
+    fireEvent.change(screen.getByPlaceholderText(/输入npm包名或本地插件Zip\/文件夹路径/), { target: { value: 'new-plugin@^1.0.0' } })
     fireEvent.click(screen.getByRole('button', { name: '安装' }))
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText(/插件代码将随 dsh 进程执行/)).toBeTruthy()
     expect(api.installCalls).toEqual([])
     fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
     fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }))
-    expect(api.installCalls).toEqual([{ profile: 'web', kind: 'registry', value: 'new-plugin@^1.0.0' }])
+    expect(api.installCalls).toEqual([{ profile: 'web', value: 'new-plugin@^1.0.0' }])
     expect(await screen.findByText(/已安装 new-plugin/)).toBeTruthy()
   })
 
-  it('本地文件来源提交 file 安装 (文件夹路径)', async () => {
+  it('本地路径提交安装 (文件夹或 Zip, 宿主自动识别)', async () => {
     const api = makeFakeApi()
     render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
-    fireEvent.click(screen.getByRole('button', { name: '本地文件夹 / Zip 包' }))
-    fireEvent.change(screen.getByPlaceholderText('文件夹或 Zip 包绝对路径'), { target: { value: 'E:\\plugins\\my-plugin' } })
+    fireEvent.change(screen.getByPlaceholderText(/输入npm包名或本地插件Zip\/文件夹路径/), { target: { value: 'E:\\plugins\\my-plugin.zip' } })
     fireEvent.click(screen.getByRole('button', { name: '安装' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
     fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }))
-    expect(api.installCalls).toEqual([{ profile: 'web', kind: 'file', value: 'E:\\plugins\\my-plugin' }])
+    expect(api.installCalls).toEqual([{ profile: 'web', value: 'E:\\plugins\\my-plugin.zip' }])
   })
 
   it('更新结果显示 stale 清理提示', async () => {
@@ -169,7 +170,7 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     })
     render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
-    fireEvent.change(screen.getByPlaceholderText(/dsh-global-prompt/), { target: { value: 'dsh-global-prompt@^0.2.0' } })
+    fireEvent.change(screen.getByPlaceholderText(/输入npm包名或本地插件Zip\/文件夹路径/), { target: { value: 'dsh-global-prompt@^0.2.0' } })
     fireEvent.click(screen.getByRole('button', { name: '安装' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
@@ -262,23 +263,20 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     expect(screen.getByText('收起行列表')).toBeTruthy()
   })
 
-  it('本地文件模式显示选择文件夹与选择 Zip 按钮; 选择后回填输入框', async () => {
+  it('选择文件夹与选择 Zip 按钮始终可见; 选择后回填输入框', async () => {
     const api = makeFakeApi()
     const pickDirectory = vi.fn(async () => 'E:\\plugins\\my-plugin')
     render(<PluginManagerTab api={api} t={t} pickDirectory={pickDirectory} />)
     await screen.findByText('@deepseek-ai/dsh-base')
-    expect(screen.queryByRole('button', { name: '选择文件夹…' })).toBeNull()
-    expect(screen.queryByRole('button', { name: '选择 Zip…' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '本地文件夹 / Zip 包' }))
     expect(screen.getByRole('button', { name: '选择文件夹…' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '选择 Zip…' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '选择文件夹…' }))
     await waitFor(() => {
-      expect((screen.getByPlaceholderText('文件夹或 Zip 包绝对路径') as HTMLInputElement).value).toBe('E:\\plugins\\my-plugin')
+      expect((screen.getByPlaceholderText(/输入npm包名或本地插件Zip\/文件夹路径/) as HTMLInputElement).value).toBe('E:\\plugins\\my-plugin')
     })
     fireEvent.click(screen.getByRole('button', { name: '选择 Zip…' }))
     await waitFor(() => {
-      expect((screen.getByPlaceholderText('文件夹或 Zip 包绝对路径') as HTMLInputElement).value).toBe('E:\\zips\\my-plugin.zip')
+      expect((screen.getByPlaceholderText(/输入npm包名或本地插件Zip\/文件夹路径/) as HTMLInputElement).value).toBe('E:\\zips\\my-plugin.zip')
     })
     expect(api.pickZipCalls).toBe(1)
   })

@@ -154,7 +154,6 @@ export function PluginManagerTab({ api, t, pickDirectory }: PluginManagerTabProp
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState(false)
-  const [sourceKind, setSourceKind] = useState<'registry' | 'file'>('registry')
   const [sourceValue, setSourceValue] = useState('')
   const [riskOpen, setRiskOpen] = useState(false)
   const [riskAccepted, setRiskAccepted] = useState(false)
@@ -223,7 +222,7 @@ export function PluginManagerTab({ api, t, pickDirectory }: PluginManagerTabProp
     setBusy(true)
     setNotice(null)
     try {
-      await applyInstallResult(await api.install({ profile, kind: sourceKind, value: sourceValue.trim() }))
+      await applyInstallResult(await api.install({ profile, value: sourceValue.trim() }))
       setSourceValue('')
     } catch (caught) {
       setNotice({ kind: 'error', text: caught instanceof Error ? caught.message : String(caught) })
@@ -304,7 +303,6 @@ export function PluginManagerTab({ api, t, pickDirectory }: PluginManagerTabProp
     setTimeout(() => { setCopied(false) }, 1500)
   }
 
-  const sourcePlaceholder = sourceKind === 'registry' ? t('sourcePlaceholderRegistry') : t('sourcePlaceholderFile')
   const canSubmit = !busy && sourceValue.trim() !== ''
 
   return (
@@ -338,25 +336,21 @@ export function PluginManagerTab({ api, t, pickDirectory }: PluginManagerTabProp
           ))}
         </div>
         <div className={css.fieldRow}>
-          <span className={css.fieldLabel}>{t('sourceLabel')}</span>
-          <Pill active={sourceKind === 'registry'} onClick={() => setSourceKind('registry')}>{t('sourceRegistry')}</Pill>
-          <Pill active={sourceKind === 'file'} onClick={() => setSourceKind('file')}>{t('sourceFile')}</Pill>
+          <span className={css.fieldLabel}>{t('pickerLabel')}</span>
+          {pickDirectory !== undefined && (
+            <Button size="sm" onClick={() => void pickFolder()}>{t('pickFolder')}</Button>
+          )}
+          <Button size="sm" onClick={() => void pickZip()}>{t('pickZip')}</Button>
         </div>
         <div className={css.installRow}>
           <Input
             icon={<IconSearchOutline16 aria-hidden="true" />}
             value={sourceValue}
-            placeholder={sourcePlaceholder}
-            aria-label={sourcePlaceholder}
+            placeholder={t('sourcePlaceholder')}
+            aria-label={t('sourcePlaceholder')}
             disabled={busy}
             onChange={event => setSourceValue(event.currentTarget.value)}
           />
-          {sourceKind === 'file' && pickDirectory !== undefined && (
-            <Button size="md" onClick={() => void pickFolder()}>{t('pickFolder')}</Button>
-          )}
-          {sourceKind === 'file' && (
-            <Button size="md" onClick={() => void pickZip()}>{t('pickZip')}</Button>
-          )}
           <Button variant="primary" disabled={!canSubmit} onClick={() => { setRiskAccepted(false); setRiskOpen(true) }}>
             {busy ? t('installing') : t('install')}
           </Button>

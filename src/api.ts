@@ -14,7 +14,7 @@ import {
 } from './store'
 import type { LaunchInfo } from './launch'
 import {
-  installBundle, isValidPackageName, uninstallBundle, type InstallSpec, type PnpmRunner,
+  detectInstallSpec, installBundle, isValidPackageName, uninstallBundle, type InstallSpec, type PnpmRunner,
 } from './lifecycle'
 import { extractZipToDir, resolveSingleRoot } from './zip'
 
@@ -103,18 +103,10 @@ function requirePackageName(payload: unknown): string {
   return packageName
 }
 
-function requireSpec(payload: unknown): InstallSpec {
-  const kind = requireString(payload, 'kind')
-  const value = requireString(payload, 'value').trim()
-  if (kind === 'registry') return { kind, value }
-  if (kind === 'file') {
-    // file 来源必须是绝对路径 (Windows 盘符或 POSIX 根)。
-    if (!/^[A-Za-z]:[\\/]/.test(value) && !value.startsWith('/') && !value.startsWith('\\\\')) {
-      throw new HttpError(400, `file 来源必须是绝对路径: ${JSON.stringify(value)}`)
-    }
-    return { kind, value }
-  }
-  throw new HttpError(400, 'kind 必须是 registry 或 file')
+/** 校验安装值并自动识别安装方式 (绝对路径 → file; 否则 npm 包名 → registry)。 */
+function requireInstallValue(payload: unknown): InstallSpec {
+  const value = requireString(payload, 'value')
+  return detectInstallSpec(value)
 }
 
 /** 一个 bundle 在 state 里的投影。 */
@@ -218,7 +210,7 @@ export function createApiHandler(deps: ApiDeps): (req: IncomingMessage, res: Ser
       if (req.method === 'POST' && suffix === 'install') {
         const payload = await readJsonBody(req)
         const profile = requireProfile(payload)
-        const spec = requireSpec(payload)
+        const spec = requireInstallValue(payload)
         // .zip 路径: 解压到临时目录 (zip-slip 防护 + 上限), 以 file: 安装后清理。
         const isZip = spec.kind === 'file' && spec.value.toLowerCase().endsWith('.zip')
         if (!isZip) {

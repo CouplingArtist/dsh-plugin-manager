@@ -6,7 +6,7 @@ import { dump } from 'js-yaml'
 import { profileDir, readPatchRows, readProfileManifest, type PatchRow } from '../src/store'
 import {
   InBoxConflictError, installBundle, NotABundleError, PnpmFailedError, uninstallBundle,
-  type PnpmRunner,
+  detectInstallSpec, type PnpmRunner,
 } from '../src/lifecycle'
 
 /** 在 profile 目录摆好 package.json 夹具。 */
@@ -299,5 +299,23 @@ describe('可安装插件生命周期 (seam 2) — 卸载', () => {
 describe('可安装插件生命周期 (seam 2) — 工具函数', () => {
   it('profileDir 供测试定位 profile 目录', () => {
     expect(profileDir('C:/home', 'web')).toBe(join('C:/home', 'profiles', 'web'))
+  })
+})
+
+describe('可安装插件生命周期 (seam 2) — 安装值自动识别', () => {
+  it('绝对路径识别为 file (文件夹与 Zip 均走 file 通道)', () => {
+    expect(detectInstallSpec('E:\\plugins\\my-plugin')).toEqual({ kind: 'file', value: 'E:\\plugins\\my-plugin' })
+    expect(detectInstallSpec('E:\\plugins\\my-plugin.zip')).toEqual({ kind: 'file', value: 'E:\\plugins\\my-plugin.zip' })
+    expect(detectInstallSpec('/home/me/pkg.zip')).toEqual({ kind: 'file', value: '/home/me/pkg.zip' })
+  })
+
+  it('npm 包名 (含 scope 与版本) 识别为 registry', () => {
+    expect(detectInstallSpec('dsh-global-prompt')).toEqual({ kind: 'registry', value: 'dsh-global-prompt' })
+    expect(detectInstallSpec('@scope/pkg@^1.0.0')).toEqual({ kind: 'registry', value: '@scope/pkg@^1.0.0' })
+  })
+
+  it('既非绝对路径也非合法包名时抛出', () => {
+    expect(() => detectInstallSpec('rm -rf /')).toThrow()
+    expect(() => detectInstallSpec('..\\plugin')).toThrow()
   })
 })
