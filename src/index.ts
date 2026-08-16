@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createApiHandler, type RuntimeRow } from './api'
 import { detectLaunchMode } from './launch'
+import { pickNativeZipFile, runNativeCommand } from './native-picker'
 import type { PnpmRunner } from './lifecycle'
 
 export const name = 'plugin-manager'
@@ -115,6 +116,7 @@ export function apply(ctx: HostContext): void {
     isLocal: isLoopback,
     runtimeRows: loaderRuntimeRows(loader),
     stop: appExit === undefined ? undefined : () => { appExit(0) },
+    pickZipFile: () => pickNativeZipFile(process.platform, runNativeCommand),
   })
 
   ctx.effect(() => ctx.webServer.register({

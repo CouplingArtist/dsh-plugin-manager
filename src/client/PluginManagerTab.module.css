@@ -132,22 +132,6 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* 本地目录模式: 整个表单成为拖放区, 拖入时高亮虚线框。 */
-.dropZone {
-  transition: border-color 120ms var(--ds-ease-in-out), background 120ms var(--ds-ease-in-out);
-}
-
-.dragging {
-  border-style: dashed;
-  border-color: var(--dsw-alias-state-business-primary);
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 6%, transparent);
-}
-
-.dropHint {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-}
-
 /* 标题下方两行: profile 选择与安装方式选择, 左标签右 Pill。 */
 .fieldRow {
   display: flex;

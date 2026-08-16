@@ -13,7 +13,6 @@ import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   BundleState, InstallResult, MetaPayload, PluginManagerApi, StatePayload,
 } from './api'
-import { readDroppedDirectory, type ImportFile } from './import-folder'
 import type { PluginManagerLocaleKey } from './locales'
 import css from './PluginManagerTab.module.css'
 
@@ -25,8 +24,6 @@ export interface PluginManagerTabProps {
   t: ManagerT
   /** 原生目录选择器; 不可用 (无选择器后端) 时为 undefined, UI 隐藏按钮。 */
   pickDirectory?: () => Promise<string | null>
-  /** 拖入目录读取器; 测试注入假实现, 默认走浏览器 FileSystemEntry 树。 */
-  readDropped?: (items: DataTransferItemList) => Promise<ImportFile[]>
 }
 
 interface Notice {
@@ -148,7 +145,7 @@ function BundleCard(props: {
   )
 }
 
-export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginManagerTabProps): ReactElement {
+export function PluginManagerTab({ api, t, pickDirectory }: PluginManagerTabProps): ReactElement {
   const [profiles, setProfiles] = useState<string[]>([])
   const [profile, setProfile] = useState<string>('web')
   const [state, setState] = useState<StatePayload | null>(null)
@@ -161,8 +158,6 @@ export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginM
   const [sourceValue, setSourceValue] = useState('')
   const [riskOpen, setRiskOpen] = useState(false)
   const [riskAccepted, setRiskAccepted] = useState(false)
-  const [pendingImport, setPendingImport] = useState<ImportFile[] | null>(null)
-  const [dragging, setDragging] = useState(false)
   const [uninstallTarget, setUninstallTarget] = useState<BundleState | null>(null)
   const [selfStage, setSelfStage] = useState<0 | 1 | 2>(0)
   const [selfAccepted, setSelfAccepted] = useState(false)
@@ -237,23 +232,6 @@ export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginM
     }
   }
 
-  /** 拖入导入: 风险确认后上传文件树, 宿主落盘并以 file: 安装。 */
-  const importFromFolder = async (): Promise<void> => {
-    const files = pendingImport
-    setRiskOpen(false)
-    setPendingImport(null)
-    if (files === null) return
-    setBusy(true)
-    setNotice(null)
-    try {
-      await applyInstallResult(await api.importFolder(profile, files))
-    } catch (caught) {
-      setNotice({ kind: 'error', text: caught instanceof Error ? caught.message : String(caught) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
   const pickFolder = async (): Promise<void> => {
     if (pickDirectory === undefined) return
     setNotice(null)
@@ -265,19 +243,11 @@ export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginM
     }
   }
 
-  const handleDrop = async (event: React.DragEvent): Promise<void> => {
-    event.preventDefault()
-    setDragging(false)
-    const reader = readDropped ?? readDroppedDirectory
+  const pickZip = async (): Promise<void> => {
+    setNotice(null)
     try {
-      const files = await reader(event.dataTransfer.items)
-      if (files.length === 0) {
-        setNotice({ kind: 'error', text: t('dropEmpty') })
-        return
-      }
-      setPendingImport(files)
-      setRiskAccepted(false)
-      setRiskOpen(true)
+      const path = await api.pickZip()
+      if (path !== null && path !== '') setSourceValue(path)
     } catch (caught) {
       setNotice({ kind: 'error', text: caught instanceof Error ? caught.message : String(caught) })
     }
@@ -359,13 +329,7 @@ export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginM
         </div>
       )}
 
-      <div
-        className={`${css.installForm} ${sourceKind === 'file' ? css.dropZone : ''} ${dragging ? css.dragging : ''}`}
-        data-testid="install-form"
-        onDragOver={sourceKind === 'file' ? (event) => { event.preventDefault(); setDragging(true) } : undefined}
-        onDragLeave={sourceKind === 'file' ? () => { setDragging(false) } : undefined}
-        onDrop={sourceKind === 'file' ? event => void handleDrop(event) : undefined}
-      >
+      <div className={css.installForm} data-testid="install-form">
         <h3>{t('installHeading')}</h3>
         <div className={css.fieldRow}>
           <span className={css.fieldLabel}>{t('installTarget')}</span>
@@ -390,11 +354,13 @@ export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginM
           {sourceKind === 'file' && pickDirectory !== undefined && (
             <Button size="md" onClick={() => void pickFolder()}>{t('pickFolder')}</Button>
           )}
-          <Button variant="primary" disabled={!canSubmit} onClick={() => { setPendingImport(null); setRiskAccepted(false); setRiskOpen(true) }}>
+          {sourceKind === 'file' && (
+            <Button size="md" onClick={() => void pickZip()}>{t('pickZip')}</Button>
+          )}
+          <Button variant="primary" disabled={!canSubmit} onClick={() => { setRiskAccepted(false); setRiskOpen(true) }}>
             {busy ? t('installing') : t('install')}
           </Button>
         </div>
-        {sourceKind === 'file' && <span className={css.dropHint}>{t('dropHint')}</span>}
       </div>
 
       <div className={css.catalogHeading}>
@@ -413,9 +379,7 @@ export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginM
 
       <RiskConfirmation
         open={riskOpen}
-        title={pendingImport !== null
-          ? `${t('riskTitle')} (${pendingImport[0]!.path.split('/')[0] ?? ''})`
-          : t('riskTitle')}
+        title={t('riskTitle')}
         description={t('riskDescription')}
         acknowledgeLabel={t('riskAcknowledge')}
         cancelLabel={t('cancel')}
@@ -423,11 +387,8 @@ export function PluginManagerTab({ api, t, pickDirectory, readDropped }: PluginM
         acknowledged={riskAccepted}
         disabled={busy}
         onAcknowledgedChange={setRiskAccepted}
-        onCancel={() => { setRiskOpen(false); setPendingImport(null) }}
-        onConfirm={() => {
-          if (pendingImport !== null) void importFromFolder()
-          else void install()
-        }}
+        onCancel={() => { setRiskOpen(false) }}
+        onConfirm={() => void install()}
       />
 
       <Modal

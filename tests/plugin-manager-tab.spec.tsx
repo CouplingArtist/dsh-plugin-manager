@@ -2,7 +2,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { InstallInput, MetaPayload, PluginManagerApi, StatePayload } from '../src/client/api'
-import type { ImportFile } from '../src/client/import-folder'
 import { PluginManagerTab, type ManagerT } from '../src/client/PluginManagerTab'
 import { zh } from '../src/client/locales'
 
@@ -11,7 +10,7 @@ const t: ManagerT = key => zh[key] ?? key
 /** 可控的 fake API: 记录调用, 返回夹具数据。 */
 interface FakeApi extends PluginManagerApi {
   installCalls: InstallInput[]
-  importCalls: Array<[string, ImportFile[]]>
+  pickZipCalls: number
   toggleCalls: Array<[string, string, boolean]>
   uninstallCalls: Array<[string, string]>
   stopCalls: number
@@ -19,9 +18,9 @@ interface FakeApi extends PluginManagerApi {
 
 function makeFakeApi(overrides: Partial<PluginManagerApi> = {}): FakeApi {
   const installCalls: InstallInput[] = []
-  const importCalls: Array<[string, ImportFile[]]> = []
   const toggleCalls: Array<[string, string, boolean]> = []
   const uninstallCalls: Array<[string, string]> = []
+  let pickZipCalls = 0
   let stopCalls = 0
   const meta: MetaPayload = {
     launch: { mode: 'installed', restartCommands: ['dsh web'] },
@@ -62,9 +61,9 @@ function makeFakeApi(overrides: Partial<PluginManagerApi> = {}): FakeApi {
       installCalls.push(input)
       return { kind: 'installed', packageName: 'new-plugin', previousSpec: null, newSpec: input.value, cleanup: null }
     },
-    async importFolder(profile: string, files: ImportFile[]) {
-      importCalls.push([profile, files])
-      return { kind: 'installed', packageName: 'dropped-plugin', previousSpec: null, newSpec: `file:<imported ${files.length} files>`, cleanup: null }
+    async pickZip() {
+      pickZipCalls += 1
+      return 'E:\\zips\\my-plugin.zip'
     },
     async uninstall(profile: string, packageName: string) {
       uninstallCalls.push([profile, packageName])
@@ -77,7 +76,7 @@ function makeFakeApi(overrides: Partial<PluginManagerApi> = {}): FakeApi {
     async stop() { stopCalls += 1; return { ok: true } },
     ...overrides,
   }
-  return { ...api, installCalls, importCalls, toggleCalls, uninstallCalls, get stopCalls() { return stopCalls } }
+  return { ...api, installCalls, get pickZipCalls() { return pickZipCalls }, toggleCalls, uninstallCalls, get stopCalls() { return stopCalls } }
 }
 
 afterEach(() => {
@@ -146,12 +145,12 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     expect(await screen.findByText(/已安装 new-plugin/)).toBeTruthy()
   })
 
-  it('本地目录来源提交 file 安装', async () => {
+  it('本地文件来源提交 file 安装 (文件夹路径)', async () => {
     const api = makeFakeApi()
     render(<PluginManagerTab api={api} t={t} />)
     await screen.findByText('@deepseek-ai/dsh-base')
-    fireEvent.click(screen.getByRole('button', { name: '本地目录' }))
-    fireEvent.change(screen.getByPlaceholderText('本地目录绝对路径'), { target: { value: 'E:\\plugins\\my-plugin' } })
+    fireEvent.click(screen.getByRole('button', { name: '本地文件夹 / Zip 包' }))
+    fireEvent.change(screen.getByPlaceholderText('文件夹或 Zip 包绝对路径'), { target: { value: 'E:\\plugins\\my-plugin' } })
     fireEvent.click(screen.getByRole('button', { name: '安装' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
@@ -263,36 +262,24 @@ describe('插件管理标签页 (seam 3 客户端)', () => {
     expect(screen.getByText('收起行列表')).toBeTruthy()
   })
 
-  it('本地目录模式显示选择文件夹按钮与拖入提示; 选择后回填输入框', async () => {
+  it('本地文件模式显示选择文件夹与选择 Zip 按钮; 选择后回填输入框', async () => {
+    const api = makeFakeApi()
     const pickDirectory = vi.fn(async () => 'E:\\plugins\\my-plugin')
-    render(<PluginManagerTab api={makeFakeApi()} t={t} pickDirectory={pickDirectory} />)
+    render(<PluginManagerTab api={api} t={t} pickDirectory={pickDirectory} />)
     await screen.findByText('@deepseek-ai/dsh-base')
     expect(screen.queryByRole('button', { name: '选择文件夹…' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '本地目录' }))
-    expect(screen.getByText('或将插件文件夹拖入此处')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '选择 Zip…' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '本地文件夹 / Zip 包' }))
+    expect(screen.getByRole('button', { name: '选择文件夹…' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '选择 Zip…' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '选择文件夹…' }))
     await waitFor(() => {
-      expect((screen.getByPlaceholderText('本地目录绝对路径') as HTMLInputElement).value).toBe('E:\\plugins\\my-plugin')
+      expect((screen.getByPlaceholderText('文件夹或 Zip 包绝对路径') as HTMLInputElement).value).toBe('E:\\plugins\\my-plugin')
     })
-  })
-
-  it('拖入文件夹: 弹出风险确认, 确认后调用 importFolder 并显示安装结果', async () => {
-    const api = makeFakeApi()
-    const readDropped = vi.fn(async () => [
-      { path: 'my-plugin/package.json', content: '{"name":"my-plugin"}' },
-    ])
-    render(<PluginManagerTab api={api} t={t} readDropped={readDropped} />)
-    await screen.findByText('@deepseek-ai/dsh-base')
-    fireEvent.click(screen.getByRole('button', { name: '本地目录' }))
-    const form = screen.getByTestId('install-form')
-    fireEvent.drop(form, { dataTransfer: { items: [] } })
-    expect(await screen.findByRole('dialog')).toBeTruthy()
-    expect(api.importCalls).toEqual([])
-    const dialog = screen.getByRole('dialog')
-    expect(dialog.getAttribute('aria-label')).toBe('安装插件 (my-plugin)')
-    fireEvent.click(within(dialog).getByLabelText(/我了解该代码将随 dsh 进程执行/))
-    fireEvent.click(within(dialog).getByRole('button', { name: '确认安装' }))
-    expect(api.importCalls).toEqual([['web', [{ path: 'my-plugin/package.json', content: '{"name":"my-plugin"}' }]]])
-    expect(await screen.findByText(/已安装 dropped-plugin/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '选择 Zip…' }))
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('文件夹或 Zip 包绝对路径') as HTMLInputElement).value).toBe('E:\\zips\\my-plugin.zip')
+    })
+    expect(api.pickZipCalls).toBe(1)
   })
 })

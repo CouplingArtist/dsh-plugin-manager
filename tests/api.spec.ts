@@ -5,8 +5,39 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dump } from 'js-yaml'
+import { strToU8, Zip, ZipPassThrough } from 'fflate'
 import { createApiHandler, type ApiDeps, type RuntimeRow } from '../src/api'
 import type { PnpmRunner } from '../src/lifecycle'
+
+/**
+ * 把一个 {相对路径: 内容} 映射打成 zip 字节。用流式 Zip API 而非 zipSync:
+ * vitest worker 线程栈较小, zipSync 的深层递归会在其中溢出。
+ */
+function makeZip(entries: Record<string, string>): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const chunks: Uint8Array[] = []
+    const zip = new Zip((error, data, final) => {
+      if (error !== null) { reject(error); return }
+      if (data !== undefined) chunks.push(data)
+      if (final) {
+        const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
+        const merged = new Uint8Array(total)
+        let offset = 0
+        for (const chunk of chunks) {
+          merged.set(chunk, offset)
+          offset += chunk.length
+        }
+        resolve(merged)
+      }
+    })
+    for (const [name, content] of Object.entries(entries)) {
+      const file = new ZipPassThrough(name)
+      zip.add(file)
+      file.push(strToU8(content), true)
+    }
+    zip.end()
+  })
+}
 
 /** 起一个 127.0.0.1 + 端口 0 的真实 server, 返回 base URL 与关闭函数。 */
 async function serve(handler: (req: IncomingMessage, res: import('node:http').ServerResponse) => Promise<void>): Promise<{ base: string; close: () => Promise<void> }> {
@@ -212,14 +243,13 @@ describe('插件管理 HTTP 适配层 (seam 3)', () => {
     expect(fixture.stops).toBe(1)
   })
 
-  it('POST /import 落盘拖入的文件树并以 file: 安装, 临时目录随后清理', async () => {
-    const response = await post(base, '/import', {
-      profile: 'web',
-      files: [
-        { path: 'probe-plugin/package.json', content: JSON.stringify({ name: 'probe-plugin', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }) },
-        { path: 'probe-plugin/cordis.patch.yml', content: '- insert:\n    - id: probe\n      name: probe-plugin\n' },
-      ],
-    })
+  it('POST /install 对 .zip 路径先解压再以 file: 安装, 临时目录随后清理', async () => {
+    const zipPath = join(fixture.dir, 'probe-plugin.zip')
+    await writeFile(zipPath, await makeZip({
+      'probe-plugin/package.json': JSON.stringify({ name: 'probe-plugin', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }),
+      'probe-plugin/cordis.patch.yml': '- insert:\n    - id: probe\n      name: probe-plugin\n',
+    }))
+    const response = await post(base, '/install', { profile: 'web', kind: 'file', value: zipPath })
     expect(response.status).toBe(200)
     const result = await response.json() as { kind: string; packageName: string }
     expect(result.kind).toBe('installed')
@@ -234,32 +264,27 @@ describe('插件管理 HTTP 适配层 (seam 3)', () => {
     expect(manifest.dependencies?.['probe-plugin']?.startsWith('file:')).toBe(true)
   })
 
-  it('POST /import 拒绝路径穿越与绝对路径, 且不跑 pnpm', async () => {
-    const traversal = await post(base, '/import', {
-      profile: 'web',
-      files: [{ path: '../evil/package.json', content: '{}' }],
-    })
-    expect(traversal.status).toBe(400)
-    const absolute = await post(base, '/import', {
-      profile: 'web',
-      files: [{ path: 'C:\\evil\\package.json', content: '{}' }],
-    })
-    expect(absolute.status).toBe(400)
+  it('POST /install 拒绝 zip-slip 包且不跑 pnpm', async () => {
+    const zipPath = join(fixture.dir, 'evil.zip')
+    await writeFile(zipPath, await makeZip({ '../evil.txt': 'x' }))
+    const response = await post(base, '/install', { profile: 'web', kind: 'file', value: zipPath })
+    expect(response.status).toBe(400)
     expect(fixture.runner.calls).toEqual([])
   })
 
-  it('POST /import 超出总字节数上限返回 413', async () => {
-    const big = 'x'.repeat(4 * 1024 * 1024)
-    const response = await post(base, '/import', {
-      profile: 'web',
-      files: [
-        { path: 'a/package.json', content: big },
-        { path: 'b/package.json', content: big },
-        { path: 'c/package.json', content: big },
-      ],
-    })
-    expect(response.status).toBe(413)
-    expect(fixture.runner.calls).toEqual([])
+  it('POST /pick-zip 返回原生选择器路径; 无选择器后端时 501', async () => {
+    const server = await serve(createApiHandler(makeDeps(fixture, {
+      pickZipFile: async () => 'E:\\zips\\my-plugin.zip',
+    })))
+    try {
+      const picked = await post(server.base, '/pick-zip', {})
+      expect(picked.status).toBe(200)
+      expect(await picked.json()).toEqual({ path: 'E:\\zips\\my-plugin.zip' })
+    } finally {
+      await server.close()
+    }
+    const missing = await post(base, '/pick-zip', {})
+    expect(missing.status).toBe(501)
   })
 
   it('非 JSON 请求体返回 400', async () => {

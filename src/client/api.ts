@@ -3,7 +3,6 @@
  * `/api/plugin-manager` routes. Untested wiring — the tab tests inject a fake
  * api; the real route is verified by the install/run check (seam 3).
  */
-import type { ImportFile } from './import-folder'
 
 /** 一个 bundle 在 state 里的投影 (与宿主 api.ts 的 BundleState 对应)。 */
 export interface BundleState {
@@ -58,8 +57,8 @@ export interface PluginManagerApi {
   profiles(): Promise<string[]>
   state(profile: string): Promise<StatePayload>
   install(input: InstallInput): Promise<InstallResult>
-  /** 拖入导入: 文件树经宿主落盘后以 file: 安装。 */
-  importFolder(profile: string, files: ImportFile[]): Promise<InstallResult>
+  /** 原生 Zip 选择器: 返回所选 .zip 绝对路径, 取消为 null。 */
+  pickZip(): Promise<string | null>
   uninstall(profile: string, packageName: string): Promise<{ removed: boolean }>
   toggle(profile: string, packageName: string, enabled: boolean): Promise<{ enabled: boolean; removed: number | null }>
   stop(): Promise<{ ok: boolean }>
@@ -104,8 +103,8 @@ export function createHttpApi(): PluginManagerApi {
     async install(input) {
       return await request('POST', '/install', input) as InstallResult
     },
-    async importFolder(profile, files) {
-      return await request('POST', '/import', { profile, files }) as InstallResult
+    async pickZip() {
+      return ((await request('POST', '/pick-zip', {})) as { path: string | null }).path
     },
     async uninstall(profile, packageName) {
       return await request('POST', '/uninstall', { profile, packageName }) as { removed: boolean }
