@@ -1,0 +1,7 @@
+# dsh-plugin-manager bundle layer: one plugin row. The host half (package main)
+# manages profile bundle installs and disable patches over a loopback-only API;
+# the client half (package.json `dsh.client`, served as /plugins/plugin-manager/client.js)
+# registers the 插件管理 settings tab.
+- insert:
+    - id: plugin-manager
+      name: dsh-plugin-manager
